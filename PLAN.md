@@ -53,21 +53,24 @@ Status, 30 December 2026: entrance and tech confirmed, all four steps (vault, en
 - Forgot the shape: start the app again. It opens at the password.
 - The app looks only at Ctrl and the mouse position. No keyboard hook, so it never sees other keys.
 - The shape is stored unencrypted in `entrance.json`, because it is needed before the password. It protects nothing by itself.
-- The knock works only while the app is running. A switch on the knock screen starts it hidden with Windows.
-- That switch needs a knock and the installed app. Removing the knock switches it off. Windows lists the app by name under Startup apps.
+- The knock works only while the app is running, so setting a knock also starts the app hidden with Windows. Each normal start checks that and repairs it. Windows lists the app by name under Startup apps.
+- Someone who switches it off, on the knock screen or in Windows, is not overruled. Removing the knock switches it off too. It needs the installed app.
 
 ## Browser
 - WebView2, separate from Chrome and Edge. Daily sites as tiles. Downloads go into the vault.
-- Everything is forgotten when the vault locks, except logins of sites with "Stay logged in here" switched on.
+- Everything is forgotten when the vault locks, except logins of sites with "Stay logged in here" switched on, and logins of added accounts that stay logged in.
 - Ad blocker: Brave's open-source Rust engine and public blocklists, with an on/off switch per site.
 
 ### How the browser works
 - `web.rs` makes the tabs with WebView2 directly. Websites get no link to the app, the vault or files on the PC.
+- The browser is one of the places in the sidebar, next to Files. It has its own tabs, which stay open when someone looks at the files. The sidebar shrinks to symbols there, so websites get the room.
 - Our own page lies on top of the window with a hole cut into it where the website shows. Menus are drawn over the site.
 - Tabs run in private mode in a folder that is deleted on every lock, hide and quit, and again at the next start in case the app was killed.
 - Downloads are saved to that folder, locked into the vault's Downloads folder, checked, and then removed from the normal disk.
 - Daily sites and browser settings are kept encrypted in `browser.age` in the vault. History is only kept in memory.
 - Remembered logins: the cookies of those sites are kept encrypted in `logins.age`, saved after every page and once more before locking. Our own page never sees them. Sites that keep a login somewhere other than cookies (WhatsApp Web, Discord) still forget it.
+- Accounts: a tab belongs to one account, shown by its colour. Each added account is a WebView2 profile of its own in private mode, so accounts share no cookies, storage or cache. A page never moves to another account; it is opened again in a new tab.
+- An added account keeps all its cookies, or only those of chosen sites. They are in `accounts.age`. The main account stays in `logins.age`, which older versions can read. Removing an account deletes its cookies. Its number is never used again.
 - An empty hidden page starts with the vault, so the first tab opens at once. It also reads and sets the cookies.
 - Back is instant because of Chromium's BackForwardCache. That is not an official WebView2 setting, so an update may turn it off. Then Back loads the page again.
 - After locking, the browser gets 0.6 seconds to end by itself and is then stopped, so its folder can be deleted.

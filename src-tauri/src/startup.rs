@@ -41,12 +41,26 @@ fn read(key: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
     })
 }
 
+/// Whether someone switched the app off in the Windows settings or Task Manager.
+fn switched_off() -> bool {
+    // An odd first number means off
+    read(APPROVED, RRF_RT_REG_BINARY).is_some_and(|note| note.first().is_some_and(|n| n % 2 == 1))
+}
+
+/// Makes sure the knock works after the next sign-in, unless someone said no.
+/// Tests must ask for this, or they would leave entries behind.
+pub fn keep_on() {
+    let wanted = !cfg!(debug_assertions) || crate::test_setting("HIDDEN_ROOM_TEST_STARTUP").is_some();
+    if wanted && is_possible() && !is_on() && !switched_off() {
+        // The switch on the knock screen shows if this did not work
+        let _ = set(true);
+    }
+}
+
 pub fn is_on() -> bool {
     let Some(saved) = read(RUN, RRF_RT_REG_SZ) else { return false };
     let saved: Vec<u16> = saved.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|c| *c != 0).collect();
-    // An odd first number means switched off in the Windows settings
-    let switched_off = read(APPROVED, RRF_RT_REG_BINARY).is_some_and(|note| note.first().is_some_and(|n| n % 2 == 1));
-    command().is_ok_and(|ours| ours == String::from_utf16_lossy(&saved)) && !switched_off
+    command().is_ok_and(|ours| ours == String::from_utf16_lossy(&saved)) && !switched_off()
 }
 
 pub fn set(on: bool) -> Result<(), String> {

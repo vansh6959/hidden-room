@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -54,6 +55,41 @@ pub struct Settings {
     /// Whether big files come in several pieces at once.
     #[serde(default = "on")]
     fast: bool,
+    /// The accounts the person added. The main one is not in here.
+    #[serde(default)]
+    accounts: Vec<Account>,
+}
+
+/// The account that is always there. Its sites are in `Settings::remember`.
+const MAIN: u32 = 0;
+
+/// A separate set of logins, so one site can be open as two people.
+#[derive(Deserialize, Clone, PartialEq)]
+struct Account {
+    id: u32,
+    /// Keeps every login, not only those of the sites in `remember`.
+    all: bool,
+    #[serde(default)]
+    remember: HashSet<String>,
+}
+
+impl Settings {
+    /// The cookies out of these that an account may keep. None for an account
+    /// that is gone.
+    fn kept(&self, account: u32, cookies: Vec<Value>) -> Vec<Value> {
+        if account == MAIN {
+            return remembered(cookies, &self.remember);
+        }
+        match self.accounts.iter().find(|a| a.id == account) {
+            Some(a) if a.all => cookies,
+            Some(a) => remembered(cookies, &a.remember),
+            None => vec![],
+        }
+    }
+
+    fn keeps_any(&self) -> bool {
+        !self.remember.is_empty() || self.accounts.iter().any(|a| a.all || !a.remember.is_empty())
+    }
 }
 
 fn on() -> bool {
@@ -81,6 +117,18 @@ struct Tab {
 struct Engine {
     env: Option<ICoreWebView2Environment>,
     folder: Option<PathBuf>,
+    /// One for each account in use. Tor tabs only have the main one.
+    spaces: HashMap<u32, Space>,
+    starting: bool,
+    /// How many tabs are being made right now.
+    making: u32,
+    /// Goes up when it closes. Things from an older visit are thrown away.
+    visit: u32,
+}
+
+/// What one account has in a running browser. Accounts share nothing.
+#[derive(Default)]
+struct Space {
     /// An empty hidden page. It keeps the browser running, so tabs open at
     /// once, and it is the one that reads and sets cookies.
     keeper: Option<(ICoreWebView2Controller, ICoreWebView2)>,
@@ -88,16 +136,23 @@ struct Engine {
     ready: bool,
     starting: bool,
     waiting: Vec<(u32, String)>,
-    /// How many tabs are being made right now.
-    making: u32,
-    /// Goes up when it closes. Things from an older visit are thrown away.
-    visit: u32,
+}
+
+impl Engine {
+    fn keepers(&self) -> Vec<(ICoreWebView2Controller, ICoreWebView2)> {
+        self.spaces.values().filter_map(|s| s.keeper.clone()).collect()
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.spaces.values().any(|s| !s.waiting.is_empty())
+    }
 }
 
 struct Download {
     /// The browser's own download, until the fast one has taken over.
     operation: Option<ICoreWebView2DownloadOperation>,
     tor: bool,
+    account: u32,
     /// Its folder holds everything that belongs to this download.
     path: PathBuf,
     /// Set while the fast download is used or tried.
@@ -134,14 +189,15 @@ struct Web {
     tor_port: Option<u16>,
     /// Goes up with every start and stop, to tell late news apart.
     tor_run: u32,
-    /// The cookies of remembered sites, as last saved.
-    logins: Vec<Value>,
+    /// The cookies each account keeps, as last saved.
+    logins: HashMap<u32, Vec<Value>>,
     saving_soon: bool,
     tabs: HashMap<u32, Tab>,
     /// Tabs closed while they were still being made.
     unwanted: HashSet<u32>,
     active: Option<u32>,
     top: i32,
+    left: i32,
     panels: Vec<[i32; 4]>,
     video: bool,
     was_fullscreen: bool,
@@ -268,8 +324,8 @@ pub fn clean_leftovers(app: &AppHandle) {
 /// Our own page covers the whole window and lies on top. While a tab shows, a
 /// hole is cut into it, except where a panel such as a menu is open.
 fn arrange() {
-    let Some((window, ui, active, top, panels, video)) =
-        with(|w| (w.window, w.ui, w.active, w.top, w.panels.clone(), w.video))
+    let Some((window, ui, active, top, left, panels, video)) =
+        with(|w| (w.window, w.ui, w.active, w.top, w.left, w.panels.clone(), w.video))
     else {
         return;
     };
@@ -279,9 +335,9 @@ fn arrange() {
     unsafe {
         let mut area = RECT::default();
         let _ = GetClientRect(window, &mut area);
-        let top = if video { 0 } else { top.min(area.bottom) };
+        let (top, left) = if video { (0, 0) } else { (top.min(area.bottom), left.min(area.right)) };
         if let Some((_, controller, view)) = tabs.iter().find(|t| Some(t.0) == shown) {
-            let _ = controller.SetBounds(RECT { top, ..area });
+            let _ = controller.SetBounds(RECT { top, left, ..area });
             let _ = controller.SetIsVisible(true);
             if let Ok(view) = view.cast::<ICoreWebView2_19>() {
                 let _ = view.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
@@ -301,6 +357,9 @@ fn arrange() {
             return;
         }
         let shape = CreateRectRgn(0, 0, area.right, top);
+        let side = CreateRectRgn(0, 0, left, area.bottom);
+        CombineRgn(Some(shape), Some(shape), Some(side), RGN_OR);
+        let _ = DeleteObject(side.into());
         for [x, y, right, bottom] in panels {
             let panel = CreateRoundRectRgn(x, y, right + 1, bottom + 1, 20, 20);
             CombineRgn(Some(shape), Some(shape), Some(panel), RGN_OR);
@@ -327,18 +386,18 @@ pub fn window_focused() {
 
 // ---------- Making tabs ----------
 
-fn open(id: u32, url: String, tor: bool) {
+fn open(id: u32, url: String, tor: bool, account: u32) {
     let Some((env, app, starting, ready)) = with(|w| {
         let app = w.app.clone();
         let engine = w.engine(tor);
-        (engine.env.clone(), app, engine.starting, engine.ready)
+        (engine.env.clone(), app, engine.starting, engine.spaces.get(&account).is_some_and(|s| s.ready))
     }) else {
         return;
     };
     match env {
         // No page may load before the blocker and the logins are there
         Some(env) if ready && app.state::<Shield>().is_ready() => {
-            let made = make_tab(&env, id, tor, move |view| {
+            let made = make_tab(&env, id, tor, account, move |view| {
                 if let Some(view) = view {
                     let _ = unsafe { view.Navigate(&HSTRING::from(url)) };
                 }
@@ -348,8 +407,10 @@ fn open(id: u32, url: String, tor: bool) {
             }
         }
         env => {
-            with(|w| w.engine(tor).waiting.push((id, url)));
-            if env.is_none() && !starting {
+            with(|w| w.engine(tor).spaces.entry(account).or_default().waiting.push((id, url)));
+            if let Some(env) = env {
+                start_space(&env, tor, account);
+            } else if !starting {
                 if tor {
                     start_tor();
                 } else if start_browser(false).is_err() {
@@ -363,12 +424,23 @@ fn open(id: u32, url: String, tor: bool) {
 pub fn open_waiting() {
     for tor in [false, true] {
         let waiting = with(|w| {
-            let engine = w.engine(tor);
-            if engine.ready { std::mem::take(&mut engine.waiting) } else { vec![] }
+            let ready = w.engine(tor).spaces.iter_mut().filter(|(_, s)| s.ready);
+            ready.flat_map(|(account, s)| std::mem::take(&mut s.waiting).into_iter().map(|(id, url)| (id, url, *account))).collect::<Vec<_>>()
         });
-        for (id, url) in waiting.unwrap_or_default() {
-            open(id, url, tor);
+        for (id, url, account) in waiting.unwrap_or_default() {
+            open(id, url, tor, account);
         }
+    }
+}
+
+/// Gets an account ready in a browser that already runs.
+fn start_space(env: &ICoreWebView2Environment, tor: bool, account: u32) {
+    let needed = with(|w| {
+        let space = w.engine(tor).spaces.entry(account).or_default();
+        space.keeper.is_none() && !std::mem::replace(&mut space.starting, true)
+    });
+    if needed == Some(true) && make_keeper(env, tor, account).is_err() {
+        engine_died(tor);
     }
 }
 
@@ -414,7 +486,7 @@ fn tor_news(news: tor::News) {
         tor::News::Ready(port) => {
             let wanted = with(|w| {
                 w.tor_port = Some(port);
-                w.tor.env.is_none() && !w.tor.starting && !w.tor.waiting.is_empty()
+                w.tor.env.is_none() && !w.tor.starting && w.tor.is_waiting()
             });
             tell(json!({ "type": "tor", "state": "ready" }));
             if wanted == Some(true) {
@@ -456,8 +528,9 @@ fn shut_tor(stop: bool) {
     // First, so nothing can be sent any more
     drop(program);
     downloads.iter().for_each(Download::stop);
-    let process = engine.keeper.as_ref().and_then(|(_, view)| browser_process(view));
-    for controller in tabs.iter().map(|t| &t.controller).chain(engine.keeper.iter().map(|k| &k.0)) {
+    let keepers = engine.keepers();
+    let process = keepers.first().and_then(|(_, view)| browser_process(view));
+    for controller in tabs.iter().map(|t| &t.controller).chain(keepers.iter().map(|k| &k.0)) {
         let _ = unsafe { controller.Close() };
     }
     arrange();
@@ -476,7 +549,7 @@ fn shut_tor(stop: bool) {
 fn shut_tor_if_unused() {
     let unused = with(|w| {
         w.tor.env.is_some()
-            && w.tor.waiting.is_empty()
+            && !w.tor.is_waiting()
             && w.tor.making == 0
             && !w.tabs.values().any(|t| t.tor)
             && !w.downloads.values().any(|d| d.tor)
@@ -544,12 +617,15 @@ fn start_browser(tor: bool) -> Result<()> {
                     true
                 });
                 if fresh == Some(true) {
-                    let made = match env {
-                        Some(env) if result.is_ok() => make_keeper(&env, tor),
-                        _ => Err(windows::core::Error::empty()),
-                    };
-                    if made.is_err() {
+                    let Some(env) = env.filter(|_| result.is_ok()) else {
                         engine_died(tor);
+                        return Ok(());
+                    };
+                    // The main account always, so the first tab opens at once
+                    start_space(&env, tor, MAIN);
+                    let others = with(|w| w.engine(tor).spaces.iter().filter(|(_, s)| !s.waiting.is_empty()).map(|(a, _)| *a).collect::<Vec<_>>());
+                    for account in others.unwrap_or_default() {
+                        start_space(&env, tor, account);
                     }
                 }
                 Ok(())
@@ -558,9 +634,22 @@ fn start_browser(tor: bool) -> Result<()> {
     }
 }
 
+/// Private mode, and for an added account a place of its own. The name ends up
+/// on the disk until the vault locks, so it is only a number.
+fn page_options(env: &ICoreWebView2Environment10, account: u32) -> Result<ICoreWebView2ControllerOptions> {
+    unsafe {
+        let options = env.CreateCoreWebView2ControllerOptions()?;
+        options.SetIsInPrivateModeEnabled(true)?;
+        if account != MAIN {
+            options.SetProfileName(&HSTRING::from(format!("account{account}")))?;
+        }
+        Ok(options)
+    }
+}
+
 /// Clears up after the browser ended by itself. Says so only if a tab was lost.
 fn browser_died() {
-    if with(|w| !w.tabs.is_empty() || !w.main.waiting.is_empty()) == Some(true) {
+    if with(|w| !w.tabs.is_empty() || w.main.is_waiting()) == Some(true) {
         tell(json!({ "type": "gone" }));
     }
     shut(false);
@@ -574,17 +663,17 @@ fn engine_died(tor: bool) {
     }
 }
 
-fn make_keeper(env: &ICoreWebView2Environment, tor: bool) -> Result<()> {
+fn make_keeper(env: &ICoreWebView2Environment, tor: bool, account: u32) -> Result<()> {
     let Some((window, visit)) = with(|w| (w.window, w.engine(tor).visit)) else { return Ok(()) };
     unsafe {
         let env: ICoreWebView2Environment10 = env.cast()?;
-        let options = env.CreateCoreWebView2ControllerOptions()?;
-        options.SetIsInPrivateModeEnabled(true)?;
+        let options = page_options(&env, account)?;
         env.CreateCoreWebView2ControllerWithOptions(
             window,
             &options,
             &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |_, controller| {
-                if with(|w| w.engine(tor).visit) != Some(visit) {
+                // The browser was closed, or the account removed, in the meantime
+                if with(|w| w.engine(tor).visit == visit && w.engine(tor).spaces.contains_key(&account)) != Some(true) {
                     if let Some(controller) = controller {
                         let _ = controller.Close();
                     }
@@ -598,14 +687,14 @@ fn make_keeper(env: &ICoreWebView2Environment, tor: bool) -> Result<()> {
                 let mut token = 0i64;
                 view.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |_, args| watch_browser(args, tor))), &mut token)?;
                 let logins = with(|w| {
-                    w.engine(tor).keeper = Some((controller, view.clone()));
+                    w.engine(tor).spaces.entry(account).or_default().keeper = Some((controller, view.clone()));
                     // Kept logins would tell who is visiting
-                    if tor { vec![] } else { w.logins.clone() }
+                    if tor { vec![] } else { w.logins.get(&account).cloned().unwrap_or_default() }
                 });
                 put_logins(&view, logins.unwrap_or_default(), move || {
                     let engine_ready = with(|w| {
                         let engine = w.engine(tor);
-                        (engine.visit == visit).then(|| engine.ready = true)
+                        engine.spaces.get_mut(&account).filter(|_| engine.visit == visit).map(|s| s.ready = true)
                     });
                     if engine_ready.flatten().is_some() {
                         open_waiting();
@@ -636,8 +725,11 @@ fn watch_browser(args: Option<ICoreWebView2ProcessFailedEventArgs>, tor: bool) -
 
 // ---------- Logins ----------
 
+/// Where the main account's cookies are kept, and those of all others.
+const LOGIN_FILES: [&str; 2] = ["logins", "accounts"];
+
 /// Cookies waiting to be written to the vault. Only the newest matter.
-static TO_WRITE: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+static TO_WRITE: Mutex<Option<[Vec<u8>; 2]>> = Mutex::new(None);
 static WRITING: Mutex<()> = Mutex::new(());
 
 fn devtools(view: &ICoreWebView2, method: &str, input: &Value, done: impl FnOnce(Option<Value>) + 'static) {
@@ -682,40 +774,88 @@ fn remembered(cookies: Vec<Value>, remember: &HashSet<String>) -> Vec<Value> {
     cookies.into_iter().filter(|c| c["domain"].as_str().is_some_and(|d| remember.contains(&root(d)))).collect()
 }
 
-/// Reads the cookies of remembered sites and notes them for the vault.
+/// Reads the cookies that accounts may keep and notes them for the vault.
 /// `done` always runs, unless the browser is stuck.
 fn collect_logins(done: impl FnOnce(bool) + 'static) {
     let info = with(|w| {
-        let nothing = w.settings.remember.is_empty() && w.logins.is_empty();
-        w.main.keeper.as_ref().filter(|_| w.main.ready && !nothing).map(|k| (k.1.clone(), w.main.visit))
+        let any = w.settings.keeps_any() || !w.logins.is_empty();
+        any.then(|| {
+            let ready = w.main.spaces.iter().filter(|(_, s)| s.ready);
+            (ready.filter_map(|(a, s)| Some((*a, s.keeper.as_ref()?.1.clone()))).collect::<Vec<_>>(), w.main.visit)
+        })
     });
-    let Some((view, visit)) = info.flatten() else { return done(false) };
-    devtools(&view, "Network.getAllCookies", &json!({}), move |answer| {
-        let cookies = answer.and_then(|mut a| serde_json::from_value::<Vec<Value>>(a["cookies"].take()).ok());
-        let changed = cookies.and_then(|cookies| {
-            with(|w| {
-                let cookies = remembered(cookies, &w.settings.remember);
-                if w.main.visit != visit || cookies == w.logins {
-                    return None;
-                }
-                w.logins = cookies;
-                serde_json::to_vec(&w.logins).ok()
-            })
-            .flatten()
+    let Some((views, visit)) = info.flatten() else { return done(false) };
+    if views.is_empty() {
+        return done(note_logins(HashMap::new(), visit));
+    }
+    // The last answer finishes the work
+    let all = Rc::new(RefCell::new((views.len(), HashMap::new(), Some(done))));
+    for (account, view) in views {
+        let all = all.clone();
+        devtools(&view, "Network.getAllCookies", &json!({}), move |answer| {
+            let (left, found, done) = &mut *all.borrow_mut();
+            if let Some(cookies) = answer.and_then(|mut a| serde_json::from_value::<Vec<Value>>(a["cookies"].take()).ok()) {
+                found.insert(account, cookies);
+            }
+            *left -= 1;
+            if let Some(done) = done.take_if(|_| *left == 0) {
+                done(note_logins(std::mem::take(found), visit));
+            }
         });
-        let any = changed.is_some();
-        if any {
-            *TO_WRITE.lock().unwrap_or_else(|e| e.into_inner()) = changed;
+    }
+}
+
+/// Accounts that were not read keep what they had, as far as they still may.
+fn merge_logins(old: &HashMap<u32, Vec<Value>>, found: HashMap<u32, Vec<Value>>, settings: &Settings) -> HashMap<u32, Vec<Value>> {
+    let mut new = old.clone();
+    new.extend(found);
+    new.into_iter().map(|(account, cookies)| (account, settings.kept(account, cookies))).filter(|(_, c)| !c.is_empty()).collect()
+}
+
+/// True if there is something new to write.
+fn note_logins(found: HashMap<u32, Vec<Value>>, visit: u32) -> bool {
+    let changed = with(|w| {
+        // After locking there are no settings any more to go by
+        if w.main.visit != visit {
+            return None;
         }
-        done(any);
-    });
+        let new = merge_logins(&w.logins, found, &w.settings);
+        if new == w.logins {
+            return None;
+        }
+        w.logins = new;
+        pack_logins(&w.logins)
+    })
+    .flatten();
+    let any = changed.is_some();
+    if any {
+        *TO_WRITE.lock().unwrap_or_else(|e| e.into_inner()) = changed;
+    }
+    any
+}
+
+/// The main account keeps its own file, which older versions can read too.
+fn pack_logins(logins: &HashMap<u32, Vec<Value>>) -> Option<[Vec<u8>; 2]> {
+    let others: HashMap<_, _> = logins.iter().filter(|(a, _)| **a != MAIN).collect();
+    let main = logins.get(&MAIN).map(Vec::as_slice).unwrap_or_default();
+    Some([serde_json::to_vec(main).ok()?, serde_json::to_vec(&others).ok()?])
+}
+
+fn unpack_logins(main: Option<Vec<u8>>, others: Option<Vec<u8>>) -> serde_json::Result<HashMap<u32, Vec<Value>>> {
+    let mut logins: HashMap<u32, Vec<Value>> = others.map_or(Ok(HashMap::new()), |data| serde_json::from_slice(&data))?;
+    if let Some(data) = main {
+        logins.insert(MAIN, serde_json::from_slice(&data)?);
+    }
+    Ok(logins)
 }
 
 /// Must not run on the main thread, because the vault may be busy.
 fn write_logins(app: &AppHandle) {
     let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(data) = TO_WRITE.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-    if let Err(why) = app.state::<App>().with(|v| v.save_data("logins", &data)) {
+    let vault = app.state::<App>();
+    let saved = LOGIN_FILES.iter().zip(&data).try_for_each(|(name, data)| vault.with(|v| v.save_data(name, data)));
+    if let Err(why) = saved {
         on_main(app, move || tell(json!({ "type": "problem", "why": format!("The logins were not saved. {why}") })));
     }
 }
@@ -731,7 +871,7 @@ fn save_logins() {
 /// A site may renew its login at any time, so this runs after every page.
 fn save_logins_soon() {
     let app = with(|w| {
-        let wanted = !w.settings.remember.is_empty() && !std::mem::replace(&mut w.saving_soon, true);
+        let wanted = w.settings.keeps_any() && !std::mem::replace(&mut w.saving_soon, true);
         wanted.then(|| w.app.clone())
     });
     if let Some(app) = app.flatten() {
@@ -746,13 +886,13 @@ fn make_tab(
     env: &ICoreWebView2Environment,
     id: u32,
     tor: bool,
+    account: u32,
     done: impl FnOnce(Option<ICoreWebView2>) + 'static,
 ) -> Result<()> {
     let Some((window, visit)) = with(|w| (w.window, w.engine(tor).visit)) else { return Ok(()) };
     unsafe {
         let env: ICoreWebView2Environment10 = env.cast()?;
-        let options = env.CreateCoreWebView2ControllerOptions()?;
-        options.SetIsInPrivateModeEnabled(true)?;
+        let options = page_options(&env, account)?;
         let made = env.CreateCoreWebView2ControllerWithOptions(
             window,
             &options,
@@ -766,7 +906,7 @@ fn make_tab(
                 });
                 let wanted = wanted == Some(true);
                 let view = match controller {
-                    Some(controller) if wanted => set_up(id, &controller, tor).inspect_err(|_| {
+                    Some(controller) if wanted => set_up(id, &controller, tor, account).inspect_err(|_| {
                         let _ = controller.Close();
                     }),
                     Some(controller) => {
@@ -791,7 +931,7 @@ fn make_tab(
     }
 }
 
-fn set_up(id: u32, controller: &ICoreWebView2Controller, tor: bool) -> Result<ICoreWebView2> {
+fn set_up(id: u32, controller: &ICoreWebView2Controller, tor: bool, account: u32) -> Result<ICoreWebView2> {
     let mut token = 0i64;
     unsafe {
         let view = controller.CoreWebView2()?;
@@ -944,7 +1084,7 @@ fn set_up(id: u32, controller: &ICoreWebView2Controller, tor: bool) -> Result<IC
         )?;
         view.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(move |_, args| match args {
-                Some(args) => new_window(id, args, tor),
+                Some(args) => new_window(id, args, tor, account),
                 None => Ok(()),
             })),
             &mut token,
@@ -1044,7 +1184,7 @@ fn set_up(id: u32, controller: &ICoreWebView2Controller, tor: bool) -> Result<IC
         if let Ok(view) = view.cast::<ICoreWebView2_4>() {
             view.add_DownloadStarting(
                 &DownloadStartingEventHandler::create(Box::new(move |_, args| match args {
-                    Some(args) => download(&args, id, tor),
+                    Some(args) => download(&args, id, tor, account),
                     None => Ok(()),
                 })),
                 &mut token,
@@ -1138,6 +1278,7 @@ fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
         (true, false, false, VK_S) => "save",
         (true, true, false, VK_S) => "picture",
         (true, false, false, VK_J) => "downloads",
+        (true, true, false, VK_M) => "accounts",
         (true, true, false, VK_DELETE) => "clear",
         (false, false, false, VK_F11) => "fullscreen",
         (true, false, false, key) if (VK_0.0 + 1..=VK_0.0 + 9).contains(&key.0) => {
@@ -1327,7 +1468,7 @@ fn count_blocked(id: u32, app: &AppHandle, host: String) {
 }
 
 /// A click may open a new tab. A page doing it by itself is a pop-up.
-fn new_window(opener: u32, args: ICoreWebView2NewWindowRequestedEventArgs, tor: bool) -> Result<()> {
+fn new_window(opener: u32, args: ICoreWebView2NewWindowRequestedEventArgs, tor: bool, account: u32) -> Result<()> {
     unsafe {
         let url = text(|v| args.Uri(v));
         args.SetHandled(true)?;
@@ -1348,10 +1489,10 @@ fn new_window(opener: u32, args: ICoreWebView2NewWindowRequestedEventArgs, tor: 
             return Ok(());
         };
         let behind = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 || GetAsyncKeyState(VK_MBUTTON.0 as i32) != 0;
-        tell(json!({ "type": "opened", "id": id, "tor": tor, "opener": opener, "url": url, "behind": behind }));
+        tell(json!({ "type": "opened", "id": id, "tor": tor, "account": account, "opener": opener, "url": url, "behind": behind }));
         let deferral = args.GetDeferral()?;
         let waiting = deferral.clone();
-        let made = make_tab(&env, id, tor, move |view| {
+        let made = make_tab(&env, id, tor, account, move |view| {
             if let Some(view) = view {
                 // Keeps the link between both pages that sign-in windows need
                 let _ = args.SetNewWindow(&view);
@@ -1426,7 +1567,7 @@ fn ask(id: u32, args: ICoreWebView2PermissionRequestedEventArgs, tor: bool) -> R
 
 /// The browser can only save to a normal file. It goes to a hidden-away folder
 /// first, then into the vault, and the normal file is deleted.
-fn download(args: &ICoreWebView2DownloadStartingEventArgs, tab: u32, tor: bool) -> Result<()> {
+fn download(args: &ICoreWebView2DownloadStartingEventArgs, tab: u32, tor: bool, account: u32) -> Result<()> {
     unsafe {
         let Some((app, id, visit)) = with(|w| {
             w.next += 1;
@@ -1448,7 +1589,7 @@ fn download(args: &ICoreWebView2DownloadStartingEventArgs, tab: u32, tor: bool) 
         with(|w| {
             w.download_news = Some(Instant::now());
             let operation = Some(operation.clone());
-            w.downloads.insert(id, Download { operation, tor, path, job: None, task: None, taken: false, run: 0, paused: false })
+            w.downloads.insert(id, Download { operation, tor, account, path, job: None, task: None, taken: false, run: 0, paused: false })
         });
         let mut total = 0i64;
         let _ = operation.TotalBytesToReceive(&mut total);
@@ -1543,7 +1684,7 @@ fn speed_up(id: u32, name: String, size: u64, page: String) {
     let Some((operation, view, folder)) = with(|w| {
         let allowed = w.settings.fast && !(w.settings.reputation && fast::is_program(&name));
         let d = w.downloads.get(&id).filter(|d| allowed && !d.paused)?;
-        Some((d.operation.clone()?, w.main.keeper.as_ref()?.1.clone(), d.path.parent()?.join("fast")))
+        Some((d.operation.clone()?, w.main.spaces.get(&d.account)?.keeper.as_ref()?.1.clone(), d.path.parent()?.join("fast")))
     })
     .flatten() else {
         return;
@@ -1872,8 +2013,9 @@ fn close(id: u32) {
         fill_screen(id, false);
     }
     let tab = with(|w| {
-        w.main.waiting.retain(|(waiting, _)| *waiting != id);
-        w.tor.waiting.retain(|(waiting, _)| *waiting != id);
+        for space in w.main.spaces.values_mut().chain(w.tor.spaces.values_mut()) {
+            space.waiting.retain(|(waiting, _)| *waiting != id);
+        }
         let tab = w.tabs.remove(&id);
         if tab.is_none() {
             w.unwanted.insert(id);
@@ -1922,7 +2064,7 @@ fn delete(folders: &[PathBuf]) {
 pub fn shut(quiet: bool) {
     fill_screen(0, false);
     shut_tor(true);
-    let Some((app, tabs, asks, downloads, ui, keeper)) = with(|w| {
+    let Some((app, tabs, asks, downloads, ui, keepers)) = with(|w| {
         let visit = w.main.visit + 1;
         let main = std::mem::replace(&mut w.main, Engine { visit, ..Engine::default() });
         w.saving_soon = false;
@@ -1935,13 +2077,14 @@ pub fn shut(quiet: bool) {
             w.channel = None;
             w.logins.clear();
             w.settings.remember.clear();
+            w.settings.accounts.clear();
         }
         let (tabs, asks) = (std::mem::take(&mut w.tabs), std::mem::take(&mut w.asks));
-        (w.app.clone(), tabs, asks, std::mem::take(&mut w.downloads), w.ui, main.keeper)
+        (w.app.clone(), tabs, asks, std::mem::take(&mut w.downloads), w.ui, main.keepers())
     }) else {
         return;
     };
-    let process = keeper.as_ref().and_then(|(_, view)| browser_process(view));
+    let process = keepers.first().and_then(|(_, view)| browser_process(view));
     unsafe {
         downloads.values().for_each(Download::stop);
         fast::forget();
@@ -1952,7 +2095,7 @@ pub fn shut(quiet: bool) {
         for tab in tabs.values() {
             let _ = tab.controller.Close();
         }
-        if let Some((controller, _)) = keeper {
+        for (controller, _) in keepers {
             let _ = controller.Close();
         }
         SetWindowRgn(ui, None, true);
@@ -2023,13 +2166,11 @@ fn unlocked(app: &State<App>) -> std::result::Result<(), String> {
 
 #[tauri::command(async)]
 pub fn web_connect(app: State<App>, handle: AppHandle, channel: Channel<Value>, settings: Settings) -> std::result::Result<(), String> {
-    let logins = app.with(|v| v.load_data("logins")).and_then(|data| match data {
-        Some(data) => serde_json::from_slice::<Vec<Value>>(&data).map_err(|_| "The saved logins are damaged.".to_string()),
-        None => Ok(vec![]),
-    });
+    let [main, others] = LOGIN_FILES.map(|name| app.with(|v| v.load_data(name)));
+    let logins = main.and_then(|main| unpack_logins(main, others?).map_err(|_| "The saved logins are damaged.".to_string()));
     let problem = logins.as_ref().err().cloned();
-    // What was kept for a site that is no longer remembered is left out
-    let logins = remembered(logins.unwrap_or_default(), &settings.remember);
+    // What was kept for a site or account that is gone is left out
+    let logins = merge_logins(&HashMap::new(), logins.unwrap_or_default(), &settings);
     let to_load = handle.clone();
     std::thread::spawn(move || {
         let shield = to_load.state::<Shield>();
@@ -2073,6 +2214,7 @@ pub fn web_connect(app: State<App>, handle: AppHandle, channel: Channel<Value>, 
                     unwanted: HashSet::new(),
                     active: None,
                     top: 0,
+                    left: 0,
                     panels: vec![],
                     video: false,
                     was_fullscreen: false,
@@ -2099,37 +2241,45 @@ pub fn web_connect(app: State<App>, handle: AppHandle, channel: Channel<Value>, 
 pub fn web_settings(handle: AppHandle, settings: Settings) {
     on_main(&handle, move || {
         let reputation = settings.reputation;
-        let sites_changed = with(|w| w.settings.remember != settings.remember) == Some(true);
-        let views = with(|w| {
+        let logins_changed = with(|w| w.settings.remember != settings.remember || w.settings.accounts != settings.accounts) == Some(true);
+        let parts = with(|w| {
             w.settings = settings;
+            // A removed account takes its logins with it. Our page closed its tabs.
+            let accounts = &w.settings.accounts;
+            let gone = w.main.spaces.extract_if(|id, _| *id != MAIN && !accounts.iter().any(|a| a.id == *id));
+            let gone: Vec<_> = gone.filter_map(|(_, s)| s.keeper).collect();
             // Tor tabs never ask Microsoft
-            w.tabs.values().filter(|t| !t.tor).map(|t| t.view.clone()).collect::<Vec<_>>()
+            (w.tabs.values().filter(|t| !t.tor).map(|t| t.view.clone()).collect::<Vec<_>>(), gone)
         });
-        for view in views.unwrap_or_default() {
+        let (views, gone) = parts.unwrap_or_default();
+        for (controller, _) in gone {
+            let _ = unsafe { controller.Close() };
+        }
+        for view in views {
             if let Ok(settings) = unsafe { view.Settings() }.and_then(|s| s.cast::<ICoreWebView2Settings8>()) {
                 let _ = unsafe { settings.SetIsReputationCheckingRequired(reputation) };
             }
         }
-        if sites_changed {
+        if logins_changed {
             save_logins();
         }
     });
 }
 
 #[tauri::command(async)]
-pub fn web_open(app: State<App>, handle: AppHandle, id: u32, url: String, tor: bool) -> std::result::Result<(), String> {
+pub fn web_open(app: State<App>, handle: AppHandle, id: u32, url: String, tor: bool, account: u32) -> std::result::Result<(), String> {
     unlocked(&app)?;
     if !is_web(&url) || id >= SITE_TABS {
         return Err("That address cannot be opened here.".into());
     }
-    on_main(&handle, move || open(id, url, tor));
+    on_main(&handle, move || open(id, url, tor, if tor { MAIN } else { account }));
     Ok(())
 }
 
-/// Which tab shows, how tall the toolbar is, and where panels lie on the page.
+/// Which tab shows, how much room the toolbar and sidebar take, and where panels lie on the page.
 /// All sizes are real pixels.
 #[tauri::command(async)]
-pub fn web_show(handle: AppHandle, id: Option<u32>, top: i32, panels: Vec<[i32; 4]>, focus: bool) {
+pub fn web_show(handle: AppHandle, id: Option<u32>, top: i32, left: i32, panels: Vec<[i32; 4]>, focus: bool) {
     let to_focus = handle.clone();
     on_main(&handle, move || {
         // A hidden website must not keep the keyboard
@@ -2137,6 +2287,7 @@ pub fn web_show(handle: AppHandle, id: Option<u32>, top: i32, panels: Vec<[i32; 
         let controller = with(|w| {
             w.active = id;
             w.top = top;
+            w.left = left;
             w.panels = panels;
             if id.is_none() {
                 w.focus_in_page = false;
@@ -2160,7 +2311,8 @@ pub fn web_go(app: State<App>, handle: AppHandle, id: u32, to: String) -> std::r
         let Some(view) = view_of(id) else {
             // Still being made, so it should start at the newer address
             with(|w| {
-                if let Some(waiting) = w.main.waiting.iter_mut().chain(&mut w.tor.waiting).find(|t| t.0 == id && is_web(&to)) {
+                let spaces = w.main.spaces.values_mut().chain(w.tor.spaces.values_mut());
+                if let Some(waiting) = spaces.flat_map(|s| &mut s.waiting).find(|t| t.0 == id && is_web(&to)) {
                     waiting.1 = to;
                 }
             });
@@ -2304,6 +2456,29 @@ mod tests {
         let cookies = ["example.com", ".example.com", "a.example.com", "notexample.com", "example.com.evil.net", "github.io"];
         let cookies = cookies.iter().map(|d| json!({ "domain": d })).collect();
         assert_eq!(remembered(cookies, &HashSet::from(["example.com".into()])).len(), 3);
+    }
+
+    #[test]
+    fn accounts_keep_their_own_logins() {
+        let settings = |accounts| -> Settings {
+            serde_json::from_value(json!({ "shield": true, "off": [], "reputation": true, "remember": ["a.com"], "accounts": accounts })).unwrap()
+        };
+        let cookies = |who: &str| vec![json!({ "domain": "a.com", "value": who }), json!({ "domain": "b.com", "value": who })];
+        let both = settings(json!([{ "id": 1, "all": true }, { "id": 2, "all": false, "remember": ["b.com"] }]));
+        let found = HashMap::from([(MAIN, cookies("main")), (1, cookies("one")), (2, cookies("two")), (3, cookies("gone"))]);
+        let kept = merge_logins(&HashMap::new(), found, &both);
+        assert_eq!(kept.len(), 3);
+        assert_eq!((&kept[&MAIN], &kept[&1]), (&cookies("main")[..1].to_vec(), &cookies("one")));
+        assert_eq!(kept[&2], cookies("two")[1..]);
+        // An account that was not opened this time loses nothing
+        let later = merge_logins(&kept, HashMap::from([(1, vec![])]), &both);
+        assert!(!later.contains_key(&1) && later[&2] == kept[&2]);
+        // A removed one does
+        assert!(!merge_logins(&kept, HashMap::new(), &settings(json!([]))).contains_key(&2));
+        let [main, others] = pack_logins(&kept).unwrap();
+        assert_eq!(serde_json::from_slice::<Vec<Value>>(&main).unwrap(), kept[&MAIN]);
+        assert_eq!(unpack_logins(Some(main), Some(others)).unwrap(), kept);
+        assert!(unpack_logins(None, None).unwrap().is_empty());
     }
 
     #[test]

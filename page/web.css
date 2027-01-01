@@ -1,32 +1,59 @@
-:root { --shell: 0px; --strip: #0e0d13; --hover: #ffffff14; --blue: #8fb8ff; }
-body[data-screen=room], body[data-screen=view], body[data-screen=knock], body[data-screen=guard] { --shell: 44px; }
-body[data-screen=home], body[data-screen=web] { --shell: 88px; }
-#shell:not([hidden]) ~ main { padding-top: calc(var(--shell) + 28px); }
-#shell:not([hidden]) ~ #corner { display: none; }
-#view:not([hidden]) { height: calc(100vh - var(--shell) - 104px); }
+/* ---------- Sidebar ---------- */
+:root { --side: 0px; --strip: #0e0d13; --hover: #ffffff0f; --blue: #8fb8ff; }
+#side:not([hidden]) ~ * { --side: 224px; }
+body:is([data-screen=home], [data-screen=web]) #side:not([hidden]) ~ * { --side: 60px; }
+
+#side { position: fixed; inset: 0 auto 0 0; z-index: 4; display: flex; flex-direction: column; width: 224px; padding: 18px 12px 12px; background: var(--strip); border-right: 1px solid var(--edge); user-select: none; }
+.brand { display: flex; align-items: center; gap: 11px; height: 32px; margin: 0 6px 22px; font-size: 15px; white-space: nowrap; }
+.brand img { width: 30px; height: 30px; flex: none; }
+.brand b { font-weight: 600; }
+#side nav, .foot { display: grid; gap: 2px; }
+#side h2 { margin: 20px 12px 6px; font-size: 12px; font-weight: 600; color: var(--faint); }
+.foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--edge); }
+.nav { display: flex; align-items: center; gap: 12px; width: 100%; height: 38px; padding: 0 12px; font-size: 14px; text-align: left; white-space: nowrap; color: var(--soft); background: none; border: 0; border-radius: 8px; }
+.nav span { flex: 1; }
+.nav small { font-size: 12px; color: var(--faint); }
+.nav:hover { color: var(--text); background: var(--hover); }
+.nav[aria-current=page] { color: var(--text); background: #ffffff17; }
+.nav[aria-current=page] .icon { color: var(--gold); }
+
+/* The browser needs the room, so only the symbols stay */
+body:is([data-screen=home], [data-screen=web]) #side { width: 60px; padding-inline: 10px; }
+body:is([data-screen=home], [data-screen=web]) #side :is(.brand b, h2, .nav span, .nav small) { display: none; }
+body:is([data-screen=home], [data-screen=web]) #side .brand { margin-inline: 5px; }
+body:is([data-screen=home], [data-screen=web]) #side .nav { padding: 0; justify-content: center; }
+@media (max-width: 760px) {
+  #side:not([hidden]) ~ * { --side: 60px; }
+  #side { width: 60px; padding-inline: 10px; }
+  #side :is(.brand b, h2, .nav span, .nav small) { display: none; }
+  .brand { margin-inline: 5px; }
+  .nav { padding: 0; justify-content: center; }
+}
+
+/* ---------- Browser ---------- */
+main { margin-left: var(--side); }
+#side:not([hidden]) ~ #corner { display: none; }
+body[data-screen=home] main { padding-top: 120px; }
 body[data-screen=web] { overflow: hidden; }
 body[data-screen=home] #message, body[data-screen=web] #message { display: none; }
 
-#shell { position: fixed; inset: 0 0 auto; z-index: 5; background: var(--strip); user-select: none; }
+#shell { position: fixed; inset: 0 0 auto var(--side); z-index: 5; background: var(--strip); user-select: none; }
+body:not([data-screen=home], [data-screen=web]) #shell { display: none; }
 #strip { display: flex; align-items: center; gap: 4px; height: 44px; padding: 6px 8px 0; }
 #bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--panel); }
-body:is([data-screen=room], [data-screen=view], [data-screen=knock], [data-screen=guard]) #bar { display: none; }
 
 .tool { display: grid; grid-auto-flow: column; place-items: center; gap: 4px; min-width: 34px; height: 34px; padding: 0 8px; background: none; border: 0; border-radius: 8px; color: var(--soft); flex: none; }
 .tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .tool:disabled { opacity: .35; cursor: default; }
 .tool[aria-expanded=true] { background: var(--hover); color: var(--text); }
 .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; pointer-events: none; }
-#shell-hide { margin-left: auto; }
 /* The busy look of the vault must not block browsing */
-.busy #shell button, .busy .panel button, .busy #toasts button, .busy #home button { opacity: 1; pointer-events: auto; }
+.busy :is(#files-tab, #browser-tab, #shell-hide), .busy #shell button, .busy .panel button, .busy #toasts button, .busy #home button { opacity: 1; pointer-events: auto; }
 .busy #shell .tool:disabled { opacity: .35; }
 
 /* Tabs */
 #tabs { display: flex; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
 .tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 auto; width: 220px; min-width: 60px; height: 38px; padding: 0 10px 0 12px; font-size: 13px; color: var(--soft); background: none; border: 0; border-radius: 10px 10px 0 0; cursor: default; }
-#files-tab { flex: none; width: auto; padding-right: 14px; }
-#files-tab .tab-title { mask: none; }
 .tab:hover { background: var(--hover); }
 .tab[aria-selected=true] { background: var(--panel); color: var(--text); }
 .tab:focus-visible { outline-offset: -3px; }
@@ -78,7 +105,7 @@ body:is([data-screen=room], [data-screen=view], [data-screen=knock], [data-scree
 .big { margin: 8px; font-size: 34px; font-weight: 600; line-height: 1.1; color: var(--gold); }
 .big small { display: block; font-size: 13px; font-weight: 400; color: var(--soft); }
 .hosts { max-height: 190px; overflow: auto; margin: 0 8px; font-size: 13px; }
-.hosts li { justify-content: space-between; gap: 12px; padding: 4px 0; border: 0; color: var(--soft); }
+.hosts li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; border: 0; color: var(--soft); }
 .hosts li span:first-child { overflow: hidden; text-overflow: ellipsis; }
 input.switch { appearance: none; width: 38px; height: 22px; flex: none; margin: 0; background: #57536b; border-radius: 11px; cursor: pointer; transition: background .15s; }
 input.switch::before { content: ""; display: block; width: 16px; height: 16px; margin: 3px; background: #fff; border-radius: 50%; transition: translate .15s; }
@@ -91,7 +118,7 @@ input.switch:checked::before { translate: 16px; background: #211804; }
 .download button { padding: 2px 10px; font-size: 13px; }
 progress { width: 100%; height: 4px; accent-color: var(--gold); }
 
-#toasts { position: fixed; z-index: 11; left: 50%; bottom: 20px; display: grid; gap: 8px; translate: -50%; width: max-content; max-width: min(560px, calc(100vw - 32px)); }
+#toasts { position: fixed; z-index: 11; left: calc(50% + var(--side) / 2); bottom: 20px; display: grid; gap: 8px; translate: -50%; width: max-content; max-width: min(560px, calc(100vw - 32px)); }
 .toast { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 14px; background: #2a2836; border: 1px solid #4a465c; border-radius: 10px; font-size: 14px; }
 .toast span { overflow-wrap: anywhere; }
 .toast.bad span { color: var(--red); }
@@ -102,7 +129,7 @@ progress { width: 100%; height: 4px; accent-color: var(--gold); }
 #sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; }
 .site { position: relative; }
 .site > button:first-child, #add-site { display: grid; justify-items: center; gap: 10px; width: 100%; padding: 18px 8px 14px; font-size: 13px; background: var(--panel); border-color: transparent; border-radius: 14px; }
-.site > button:first-child:hover, #add-site:hover { border-color: var(--line); }
+.site > button:first-child:hover, #add-site:hover { background: #2a2836; }
 .site b, #add-site b { width: 100%; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
 .face { display: grid; place-items: center; width: 44px; height: 44px; font-size: 19px; font-weight: 600; color: var(--gold); background: var(--back); border-radius: 12px; }
 .face img { width: 26px; height: 26px; object-fit: contain; }
@@ -114,6 +141,15 @@ progress { width: 100%; height: 4px; accent-color: var(--gold); }
   .spinner { animation-duration: 3s; }
   #loading { animation: none; background-size: 100% 100%; }
 }
+
+/* Accounts: the same colour on the tab, the button and the daily site */
+.tab.owned { box-shadow: inset 0 2px var(--account); }
+.badge { display: grid; place-items: center; width: 22px; height: 22px; flex: none !important; font-size: 12px; font-weight: 700; line-height: 1; color: #14131a; background: var(--account); border-radius: 50%; }
+.face { position: relative; }
+.face .badge { position: absolute; right: -6px; bottom: -6px; width: 20px; height: 20px; font-size: 11px; border: 2px solid var(--panel); }
+.account { display: flex; align-items: center; gap: 4px; }
+.account > .item { flex: 1; min-width: 0; width: auto; }
+.account > button:not(.item, .tool) { flex: none; padding: 4px 10px; font-size: 13px; }
 
 /* Tor tabs are purple everywhere, so nobody mixes them up */
 :root { --tor: #c39bff; }

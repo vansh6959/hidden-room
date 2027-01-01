@@ -26,6 +26,9 @@ const MIN_SAME_WAY: f64 = 0.86;
 pub struct Entrance {
     drawings: Vec<Vec<Point>>,
     pub hide_key: String,
+    /// Set when someone switched off starting with Windows, so it stays off.
+    #[serde(default)]
+    pub no_startup: bool,
 }
 
 fn distance(a: Point, b: Point) -> f64 {
@@ -123,7 +126,7 @@ impl Entrance {
         if drawings.len() != REPEATS {
             return Err(format!("Draw the shape {REPEATS} times."));
         }
-        let mut entrance = Entrance { drawings: check(drawings)?, hide_key: String::new() };
+        let mut entrance = Entrance { drawings: check(drawings)?, hide_key: String::new(), no_startup: false };
         entrance.set_hide_key(hide_key)?;
         Ok(entrance)
     }

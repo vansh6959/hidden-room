@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 let busy = false;
 let files = [];     // every file in the open vault
 let folder = "";    // the vault folder on screen
+let sorting = { by: "name", down: false };
 let viewing = null; // the file on screen
 let visit = 0;      // goes up each time the room is hidden
 
@@ -35,6 +36,8 @@ function show(id) {
   if (id !== "key") $("key-text").textContent = "";
   document.body.dataset.screen = id;
   if (id !== "room") $("files").replaceChildren();
+  drawings = [];
+  line = null;
   // Removing the picture or video also stops it and lets go of its memory
   $("stage").replaceChildren();
   $("view-name").textContent = "";
@@ -47,6 +50,7 @@ function show(id) {
     safety.backup = null;
     $("backup-state").textContent = "";
     $("path").replaceChildren();
+    $("summary").textContent = "";
   }
   screenChanged(id, inside);
   say();
@@ -125,14 +129,38 @@ function button(text, label, action, className = "") {
   return element;
 }
 
-function row(name, bytes, open, take) {
+const TYPES = { image: "Picture", video: "Video", audio: "Sound", pdf: "PDF", text: "Text" };
+
+function typeOf(file) {
+  const ending = /\.([^.]{1,5})$/.exec(file.name)?.[1];
+  return TYPES[file.kind] ?? (ending ? `${ending.toUpperCase()} file` : "File");
+}
+
+function row({ name, look, type, size, added, open, take }) {
   const element = document.createElement("li");
-  element.append(
-    open ? button(name, `Open ${name}`, open, "name") : part("span", name, "name"),
-    part("span", bytes, "size"),
-    button("Take out", `Take out ${name}`, take),
-  );
+  const title = open ? button(name, `Open ${name}`, open, "name") : part("span", name, "name");
+  title.title = name;
+  const face = part("span", "", `look ${look}`);
+  face.append(icon(look));
+  element.append(face, title, part("span", type, "type"), part("span", size, "size"), part("span", added, "date"),
+    button("Take out", `Take out ${name}`, take));
+  if (open) {
+    // The whole line opens it, not only the name
+    element.classList.add("opens");
+    element.onclick = (event) => { if (!event.target.closest("button")) open(); };
+  }
   return element;
+}
+
+const day = (time) => new Date(time).toLocaleDateString(undefined, { dateStyle: "medium" });
+const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const total = (list) => list.reduce((sum, f) => sum + f.size, 0);
+
+function sorted(list) {
+  const { by, down } = sorting;
+  const names = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  const order = { name: names, type: (a, b) => a.type.localeCompare(b.type), size: (a, b) => a.bytes - b.bytes, added: (a, b) => a.time - b.time }[by];
+  return list.sort((a, b) => (down ? -order(a, b) : order(a, b)) || names(a, b));
 }
 
 function draw() {
@@ -150,18 +178,40 @@ function draw() {
   for (const file of below(folder)) {
     if (file.folder === folder) continue;
     const name = file.folder.slice(prefix.length).split("/")[0];
-    inside.set(name, (inside.get(name) ?? 0) + 1);
+    inside.set(name, [...(inside.get(name) ?? []), file]);
   }
-  const folders = [...inside].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => {
+  const folders = [...inside].map(([name, list]) => {
     const path = prefix + name;
-    const element = row(name, count === 1 ? "1 file" : `${count} files`, () => goTo(path), () => takeOutFolder(path));
-    element.className = "folder";
-    return element;
+    return {
+      name, look: "folder", type: count(list.length, "file"), bytes: total(list), time: Math.max(...list.map((f) => f.added)),
+      open: () => goTo(path), take: () => takeOutFolder(path),
+    };
   });
-  const rows = here().map((file) => row(file.name, size(file.size), file.kind && (() => view(file)), () => takeOut(file)));
-  $("files").replaceChildren(...folders, ...rows);
+  const own = here().map((file) => ({
+    name: file.name, look: file.kind ?? "file", type: typeOf(file), bytes: file.size, time: file.added,
+    open: file.kind && (() => view(file)), take: () => takeOut(file),
+  }));
+  $("files").replaceChildren(...[...sorted(folders), ...sorted(own)].map((r) => row({ ...r, size: size(r.bytes), added: day(r.time) })));
+  const all = below(folder);
+  $("summary").textContent = all.length ? `${count(all.length, "file")}, ${size(total(all))}, encrypted` : "";
   $("empty").hidden = files.length > 0 || !$("damaged").hidden;
+  $("columns").hidden = !files.length;
+  $("list").hidden = !files.length && $("empty").hidden;
+  for (const head of $("columns").children) {
+    const on = head.dataset.sort === sorting.by;
+    head.classList.toggle("on", on);
+    head.classList.toggle("down", on && sorting.down);
+    head.setAttribute("aria-pressed", on);
+  }
   drawReminder();
+}
+
+for (const head of $("columns").children) {
+  head.onclick = () => {
+    const by = head.dataset.sort;
+    sorting = { by, down: sorting.by === by && !sorting.down };
+    draw();
+  };
 }
 
 function goTo(path) {
@@ -399,7 +449,6 @@ async function openSafety() {
 
 $("open-safety").onclick = () => run("", openSafety);
 $("reminder").querySelector("button").onclick = () => run("", openSafety);
-$("safety-back").onclick = leave;
 
 function backUp(pick) {
   run("Backing up and checking…", async () => {
@@ -473,16 +522,17 @@ async function loadEntrance() {
   $("hide").hidden = $("quit").hidden = !set;
   $("hide").textContent = `Hide (${entrance.hide_key})`;
   $("shell-hide").hidden = !set;
+  $("hide-hint").textContent = entrance.hide_key ?? "";
   $("shell-hide").title = `Hide the room (${entrance.hide_key})`;
-  $("remove-knock").hidden = !set;
+  $("remove-line").hidden = !set;
   $("knock-state").textContent = set
-    ? `The knock is on. ${entrance.hide_key} hides the room and locks the vault, and so does the X.`
-    : "The knock is off. The X closes the app.";
+    ? "Hides the room and locks the vault. The X does the same."
+    : "Works once you have a knock. Until then the X closes the app.";
   $("startup").checked = Boolean(entrance.startup);
   $("startup").disabled = !set || entrance.startup === null;
   $("startup-note").textContent = entrance.startup === null ? "This needs the installed app."
-    : set ? "Windows lists it by name under Startup apps. It can take a few seconds after you sign in."
-    : "Set a knock first.";
+    : set ? "The app starts hidden with Windows, so the knock works a few seconds after you sign in. Windows lists it under Startup apps."
+    : "Turns on by itself once you have a knock.";
 }
 
 $("startup").onchange = () => run("", async () => {
@@ -492,7 +542,7 @@ $("startup").onchange = () => run("", async () => {
   } finally {
     await loadEntrance();
   }
-  return on ? "The app now starts hidden with Windows." : "The app no longer starts with Windows.";
+  return on ? "The app now starts hidden with Windows." : "The app no longer starts with Windows. After a restart the knock works once you open the app.";
 });
 
 function drawStep() {
@@ -517,7 +567,7 @@ function drawPad() {
     for (const [x, y] of points) pen.lineTo(x, y);
     pen.stroke();
   };
-  for (const old of drawings) stroke(old, "#3a3748");
+  for (const old of drawings) stroke(old, "#474456");
   if (line) stroke(line, "#e8b66b");
 }
 
@@ -535,13 +585,6 @@ $("open-knock").onclick = () => run("", async () => {
   show("knock");
   resetPad();
 });
-
-$("knock-back").onclick = () => {
-  if (busy) return;
-  show("room");
-  resetPad();
-  draw();
-};
 
 $("pad").addEventListener("pointermove", (event) => {
   if (busy || !event.ctrlKey) return;

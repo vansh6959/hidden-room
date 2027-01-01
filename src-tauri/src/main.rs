@@ -400,7 +400,13 @@ fn set_startup(app: State<App>, on: bool) -> Result<(), String> {
     if on && (app.entrance().is_none() || !startup::is_possible()) {
         return Err("Set a knock in the installed app first.".into());
     }
-    startup::set(on)
+    startup::set(on)?;
+    let mut entrance = app.entrance();
+    if let Some(entrance) = entrance.as_mut() {
+        entrance.no_startup = !on;
+        entrance.save(&app.dir)?;
+    }
+    Ok(())
 }
 
 /// Checks the drawings so far, and saves the knock once there are enough.
@@ -411,8 +417,13 @@ fn draw_knock(app: State<App>, handle: AppHandle, drawings: Vec<Vec<Point>>, hid
     if drawings.len() < entrance::REPEATS {
         return Ok(false);
     }
-    let new = Entrance::new(&drawings, &hide_key)?;
+    let mut new = Entrance::new(&drawings, &hide_key)?;
+    new.no_startup = app.entrance().as_ref().is_some_and(|old| old.no_startup);
+    let keep_on = !new.no_startup;
     use_entrance(&handle, Some(new))?;
+    if keep_on {
+        startup::keep_on();
+    }
     Ok(true)
 }
 
@@ -683,6 +694,9 @@ fn main() {
             if !hidden {
                 // If the key is taken, the Hide button and the X still work
                 let _ = listen_for_hide_key(&handle, entrance.as_ref());
+                if entrance.as_ref().is_some_and(|e| !e.no_startup) {
+                    startup::keep_on();
+                }
             }
             std::thread::spawn(move || {
                 let app = handle.state::<App>();

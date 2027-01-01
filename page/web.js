@@ -27,6 +27,12 @@ const ICONS = {
   full: "M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4", tools: "M9 8l-4 4 4 4M15 8l4 4-4 4",
   broom: "M14 4l-4 9M6 13h9l2 7H4z", gear: "M12 9a3 3 0 1 0 .01 0M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100",
   onion: "M12 3c0 3-7 5-7 11a7 7 0 0 0 14 0c0-6-7-8-7-11zM12 9c0 2-3 3-3 5.500a3 3 0 0 0 6 0c0-2.500-3-3.500-3-5.500",
+  folder: "M3 7.500a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 2.500-2.500L20 17M15.500 9v.01", video: "M4 6h16v12H4zM10.500 9.500v5l4-2.500z",
+  audio: "M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0M19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0",
+  pdf: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6", text: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h4", file: "M6 3h8l4 4v14H6zM14 3v4h4",
+  knock: "M6 6h12L6 18h12", safe: "M4 5h16v13H4zM7 18v2M17 18v2M12 8.500a3 3 0 1 0 .01 0M12 11.500v.01",
+  person: "M12 4a4 4 0 1 0 .01 0M4.500 20c.6-4 3.700-6 7.500-6s6.900 2 7.500 6",
   power: "M12 4v8M7.500 7a7 7 0 1 0 9 0",
 };
 
@@ -36,7 +42,8 @@ function freshWeb() {
   return {
     tabs: [], active: null, next: 1, closed: [], visited: new Map(), downloads: [], blocked: 0,
     tor: { state: "off", percent: 0 },
-    data: { sites: [], engine: "duckduckgo", torEngine: "duckduckgo", engines: [], shield: true, off: [], reputation: true, remember: [], fast: true },
+    data: { sites: [], engine: "duckduckgo", torEngine: "duckduckgo", engines: [], shield: true, off: [], reputation: true, remember: [], fast: true, accounts: [], nextAccount: 1 },
+    account: 0, // the one new tabs use
     panel: null, choices: [], chosen: -1, video: false, asks: [],
   };
 }
@@ -58,10 +65,10 @@ function tool(id, name) {
   $(id).prepend(icon(name));
 }
 for (const [id, name] of Object.entries({
-  "files-tab": "files", "new-tab": "plus", "new-tor-tab": "onion", "shell-hide": "hide", "web-back": "back", "web-forward": "forward",
-  "web-reload": "reload", star: "star", "save-button": "save", "shield-button": "shield", "downloads-button": "download", "menu-button": "menu",
+  "files-tab": "files", "browser-tab": "globe", "open-knock": "knock", "open-safety": "safe", lock: "lock", "side-quit": "power", "new-tab": "plus", "new-tor-tab": "onion", "shell-hide": "hide", "web-back": "back", "web-forward": "forward",
+  "web-reload": "reload", star: "star", "save-button": "save", "shield-button": "shield", "downloads-button": "download", "menu-button": "menu", "account-button": "person",
 })) tool(id, name);
-for (const element of document.querySelectorAll("#shell button[title]")) element.setAttribute("aria-label", element.title);
+for (const element of document.querySelectorAll("#shell button[title], #side button[title]")) element.setAttribute("aria-label", element.title);
 
 const current = () => web?.tabs.find((t) => t.id === web.active);
 const quietly = (promise) => promise.catch((error) => {
@@ -126,7 +133,8 @@ function searchAddress(typed) {
 
 // ---------- Starting and stopping ----------
 
-const settings = () => ({ shield: web.data.shield, off: web.data.off, reputation: web.data.reputation, remember: web.data.remember, fast: web.data.fast });
+const settings = () => ({ shield: web.data.shield, off: web.data.off, reputation: web.data.reputation, remember: web.data.remember, fast: web.data.fast,
+  accounts: web.data.accounts.map(({ id, all, remember }) => ({ id, all, remember })) });
 
 async function startWeb() {
   if (web) return;
@@ -142,7 +150,7 @@ async function startWeb() {
   try {
     if (saved) Object.assign(web.data, JSON.parse(saved));
   } catch { web.readOnly = true; }
-  if (!Array.isArray(web.data.engines)) web.data.engines = [];
+  for (const list of ["engines", "accounts"]) if (!Array.isArray(web.data[list])) web.data[list] = [];
   const channel = new Channel();
   channel.onmessage = (message) => { if (mine === visit && web) hear(message); };
   await invoke("web_connect", { channel, settings: settings() });
@@ -154,11 +162,16 @@ function save() {
   return quietly(invoke("web_save", { data: JSON.stringify(web.data) }));
 }
 
+const inBrowser = () => ["home", "web"].includes(document.body.dataset.screen);
+
 // Called by show() for every change of screen
 function screenChanged(id, inside) {
-  $("shell").hidden = !inside;
+  $("shell").hidden = $("side").hidden = !inside;
+  const where = { room: "files-tab", view: "files-tab", home: "browser-tab", web: "browser-tab", knock: "open-knock", guard: "open-safety" };
+  for (const element of document.querySelectorAll(".nav")) element.setAttribute("aria-current", element.id === where[id] ? "page" : "false");
   if (!inside) {
     web = null;
+    $("tab-count").textContent = "";
     $("tabs").replaceChildren();
     $("sites").replaceChildren();
     $("toasts").replaceChildren();
@@ -166,8 +179,10 @@ function screenChanged(id, inside) {
     closePanels();
     $("panel").replaceChildren();
     $("suggest").replaceChildren();
-  } else if (web && id !== "home" && id !== "web") {
+  } else if (web && !inBrowser()) {
+    web.last = web.active ?? web.last;
     web.active = null;
+    closePanels();
     drawTabs();
     place();
   }
@@ -185,9 +200,10 @@ function place(focus = false) {
     const box = element.getBoundingClientRect();
     return [box.left, box.top, box.right, box.bottom].map((n) => Math.round(n * scale));
   });
-  const top = Math.round($("shell").getBoundingClientRect().height * scale);
+  const shell = $("shell").getBoundingClientRect();
+  const [top, left] = [shell.height, shell.left].map((n) => Math.round(n * scale));
   // Until Tor is connected there is no page yet, only our own words
-  const order = { id: tab?.live && !connecting(tab) ? tab.id : null, top, panels: boxes, focus };
+  const order = { id: tab?.live && !connecting(tab) ? tab.id : null, top, left, panels: boxes, focus };
   const key = JSON.stringify(order);
   if (key === placed && !focus) return;
   placed = key;
@@ -210,8 +226,8 @@ function addTab(values = {}, at = web.tabs.length) {
 const connecting = (tab) => Boolean(tab?.tor && tab.live && web.tor.state !== "ready");
 
 /** Opens an address in a new tab, or an empty new tab. */
-function newTab(url = "", { behind = false, tor = false } = {}) {
-  const tab = addTab({ tor: tor || isOnion(url) });
+function newTab(url = "", { behind = false, tor = false, account = web.account } = {}) {
+  const tab = addTab({ tor: tor || isOnion(url), account });
   if (url) go(tab, url);
   if (behind) drawTabs();
   else select(tab);
@@ -230,16 +246,17 @@ function go(tab, url, guessed = false) {
   if (tab.live) quietly(invoke("web_go", { id: tab.id, to: url }));
   else {
     tab.live = true;
-    quietly(invoke("web_open", { id: tab.id, url, tor: Boolean(tab.tor) }));
+    quietly(invoke("web_open", { id: tab.id, url, tor: Boolean(tab.tor), account: tab.account ?? 0 }));
   }
 }
 
 function select(tab, focusPage = true) {
   if (!web.tabs.includes(tab)) return;
   const before = current();
-  if (before && document.activeElement === $("url")) before.typing = $("url").value;
+  if (before && before !== tab && document.activeElement === $("url")) before.typing = $("url").value;
   closePanels();
   web.active = tab.id;
+  if (!tab.tor) web.account = tab.account ?? 0;
   // After a crash a tab keeps its address and is loaded again when needed
   if (!tab.live && tab.url) go(tab, tab.url);
   const screen = tab.live ? "web" : "home";
@@ -263,17 +280,25 @@ function open(tab, url, guessed) {
 function goFiles() {
   if (!web) return;
   closePanels();
-  if (["room", "view", "knock", "guard"].includes(document.body.dataset.screen)) return;
+  if (document.body.dataset.screen === "room" || (busy && !inBrowser())) return;
   show("room");
   draw();
 }
 
-function closeTab(tab, bySite = false) {
+/** Back to the tab that was open last, or a fresh one. */
+function goBrowser() {
+  if (!web || inBrowser()) return;
+  const tab = web.tabs.find((t) => t.id === web.last) ?? web.tabs.at(-1);
+  if (tab) select(tab);
+  else newTab();
+}
+
+function closeTab(tab, bySite = false, stay = true) {
   const at = web.tabs.indexOf(tab);
   if (at < 0) return;
   web.tabs.splice(at, 1);
   tab.element.remove();
-  if (tab.url && !bySite) web.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, tor: tab.tor, at });
+  if (tab.url && !bySite) web.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, tor: tab.tor, account: tab.account, at });
   if (tab.live && !bySite) invoke("web_close", { id: tab.id }).catch(() => {});
   web.asks = web.asks.filter((a) => a.id !== tab.id);
   if (web.active === tab.id) {
@@ -281,6 +306,7 @@ function closeTab(tab, bySite = false) {
     // Back to the page it came from, else its neighbour
     const next = web.tabs.find((t) => t.id === tab.opener) ?? web.tabs[at] ?? web.tabs[at - 1];
     if (next) select(next);
+    else if (stay) newTab();
     else goFiles();
   } else drawTabs();
 }
@@ -288,18 +314,15 @@ function closeTab(tab, bySite = false) {
 function reopen() {
   const old = web.closed.pop();
   if (!old) return;
-  const tab = addTab({ title: old.title, icon: old.icon, tor: old.tor }, Math.min(old.at, web.tabs.length));
+  const tab = addTab({ title: old.title, icon: old.icon, tor: old.tor, account: old.account }, Math.min(old.at, web.tabs.length));
   go(tab, old.url);
   select(tab);
 }
 
 function step(by) {
-  // Files counts as the first tab
-  const all = [null, ...web.tabs];
-  const at = all.indexOf(current() ?? null);
-  const next = all[(at + by + all.length) % all.length];
-  if (next) select(next);
-  else goFiles();
+  const tab = current();
+  if (!tab) return goBrowser();
+  select(web.tabs[(web.tabs.indexOf(tab) + by + web.tabs.length) % web.tabs.length]);
 }
 
 function makeTabElement(tab) {
@@ -371,7 +394,10 @@ function drawTab(tab) {
   }
   title.textContent = nameOf(tab);
   tab.element.classList.toggle("tor", Boolean(tab.tor));
-  tab.element.title = `${tab.title && tab.url ? `${tab.title}\n${pretty(tab.url)}` : nameOf(tab)}${tab.tor ? "\nTor tab" : ""}`;
+  const account = tab.tor ? null : accountOf(tab.account);
+  tab.element.classList.toggle("owned", Boolean(account));
+  tab.element.style.setProperty("--account", account?.color ?? "");
+  tab.element.title = `${tab.title && tab.url ? `${tab.title}\n${pretty(tab.url)}` : nameOf(tab)}${tab.tor ? "\nTor tab" : account ? `\nAccount: ${account.name}` : ""}`;
   tab.element.setAttribute("aria-selected", tab.id === web.active);
   const audio = tab.muted ? "muted" : tab.sound ? "sound" : "";
   sound.hidden = !audio;
@@ -395,12 +421,14 @@ function drawTabs() {
   const elements = web.tabs.map((t) => t.element);
   if (elements.some((e, i) => $("tabs").children[i] !== e)) $("tabs").replaceChildren(...elements);
   for (const tab of web.tabs) drawTab(tab);
-  $("files-tab").setAttribute("aria-selected", web.active === null);
+  const open = web.tabs.filter((t) => t.live).length;
+  $("tab-count").textContent = open || "";
+  $("tab-count").title = open === 1 ? "1 open page" : `${open} open pages`;
 }
 
 // ---------- Toolbar ----------
 
-const siteFor = (tab) => tab?.url && web.data.sites.find((s) => s.url === tab.url);
+const siteFor = (tab) => tab?.url && web.data.sites.find((s) => s.url === tab.url && (tab.tor || (s.account ?? 0) === (tab.account ?? 0)));
 
 function drawBar() {
   const tab = current();
@@ -425,6 +453,7 @@ function drawBar() {
   $("safety").title = bad ? "Others on the network can read and change this page." : onion ? "An onion site. Tor encrypts the whole way there." : look === "lock" ? "The connection is encrypted." : "";
   $("star").hidden = !/^https?:/.test(tab.url);
   $("star").classList.toggle("on", Boolean(siteFor(tab)));
+  drawAccount();
   $("save-button").disabled = !canSave(tab);
   $("shield-button").classList.toggle("on", tab.live && tab.covered);
   $("shield-count").textContent = tab.live && tab.covered && tab.blocked ? tab.blocked : "";
@@ -465,7 +494,7 @@ function suggest() {
     if (!typed.search) add({ icon: "search", text, hint: `Search with ${engine.name}`, url: searchFor(text, tor) });
     for (const t of web.tabs) if (t.id !== web.active && t.url && fits(t.title, pretty(t.url))) add({ picture: t.icon, icon: "globe", text: nameOf(t), hint: "Switch to tab", url: `tab:${t.id}`, tab: t });
   }
-  for (const s of web.data.sites) if (!text || fits(s.name, pretty(s.url))) add({ picture: s.icon, icon: "star", text: s.name, hint: pretty(s.url), url: s.url });
+  for (const s of web.data.sites) if (!text || fits(s.name, pretty(s.url))) add({ picture: s.icon, icon: "star", text: s.name, hint: pretty(s.url), url: s.url, account: s.account });
   if (text) for (const [url, title] of [...web.visited].reverse()) if (!web.tabs.some((t) => t.url === url) && fits(title, pretty(url))) add({ icon: "globe", text: title || pretty(url), hint: pretty(url), url });
   web.choices = found;
   web.chosen = text ? 0 : -1;
@@ -503,7 +532,8 @@ function choose(choice, inNew = false) {
     return;
   }
   const tab = current();
-  if (inNew) return newTab(choice.url, { tor: tab?.tor });
+  if (inNew) return newTab(choice.url, { tor: tab?.tor, account: choice.account });
+  if (choice.account && !tab.live && !tab.tor) setAccount(tab, choice.account);
   open(tab, choice.url, choice.guessed);
 }
 
@@ -539,6 +569,8 @@ $("url").addEventListener("keydown", (event) => {
 $("address").addEventListener("submit", (event) => event.preventDefault());
 
 $("files-tab").onclick = goFiles;
+$("browser-tab").onclick = goBrowser;
+$("side-quit").onclick = () => $("quit").click();
 $("new-tab").onclick = () => newTab();
 $("new-tor-tab").onclick = () => newTab("", { tor: true });
 $("shell-hide").onclick = () => $("hide").click();
@@ -625,6 +657,7 @@ $("menu-button").onclick = () => toggle("menu", () => {
   openPanel("menu", $("menu-button"),
     item("plus", "New tab", "Ctrl+T", () => newTab()),
     item("onion", "New Tor tab", "Ctrl+Shift+N", () => newTab("", { tor: true })),
+    item("person", "Accounts", "Ctrl+Shift+M", showAccounts),
     ...(web.tabs.some((t) => t.tor) ? [item("again", "New Tor identity", "", newIdentity)] : []),
     ...(web.closed.length ? [item("again", "Reopen closed tab", "Ctrl+Shift+T", reopen)] : []),
     item("download", "Downloads", "Ctrl+J", () => showDownloads()),
@@ -759,11 +792,15 @@ function addEngine() {
 }
 
 function rememberedList() {
-  if (!web.data.remember.length) return [part("p", "To stay logged in on a site, open it and click the shield.")];
-  return [part("h2", "Staying logged in"), ...[...web.data.remember].sort().map((root) => {
+  const kept = [{ id: 0, remember: web.data.remember }, ...web.data.accounts.filter((a) => !a.all)]
+    .flatMap((a) => [...a.remember].sort().map((root) => [root, a]));
+  if (!kept.length) return [part("p", "To stay logged in on a site, open it and click the shield.")];
+  return [part("h2", "Staying logged in"), ...kept.map(([root, account]) => {
     const line = part("div", "", "field");
-    line.append(part("span", root), button("Forget", `Forget the login for ${root}`, () => {
-      setRemember(root, false);
+    const words = part("span", root);
+    if (account.id) words.append(part("small", account.name));
+    line.append(words, button("Forget", `Forget the login for ${root}${account.id ? ` in ${account.name}` : ""}`, () => {
+      setRemember(root, false, account.id);
       showSettings();
     }));
     return line;
@@ -795,23 +832,181 @@ function showShield() {
       quietly(invoke("web_settings", { settings: settings() }).then(() => invoke("web_go", { id: tab.id, to: "reload" })));
       closePanels();
     }),
-    ...(tab.tor ? [part("p", "Tor tabs keep no logins.")] : [rememberField(tab.root)]),
+    ...(tab.tor ? [part("p", "Tor tabs keep no logins.")] : [rememberField(tab.root, tab.account ?? 0)]),
     ...(web.data.shield && !off ? [count, list] : []));
 }
 
-function setRemember(root, on) {
-  web.data.remember = web.data.remember.filter((r) => r !== root);
-  if (on) web.data.remember.push(root);
-  save();
-  quietly(invoke("web_settings", { settings: settings() }));
+function setRemember(root, on, account = 0) {
+  const owner = accountOf(account) ?? web.data;
+  owner.remember = owner.remember.filter((r) => r !== root);
+  if (on) owner.remember.push(root);
+  saveAccounts();
 }
 
-function rememberField(root) {
-  return toggleField("Stay logged in here", `Keeps the login for ${root}, encrypted in the vault.`, web.data.remember.includes(root), (on) => setRemember(root, on));
+function rememberField(root, id) {
+  const account = accountOf(id);
+  if (account?.all) return part("p", `${account.name} stays logged in on every site, encrypted in the vault.`);
+  const where = account ? ` in the account ${account.name}` : "";
+  return toggleField("Stay logged in here", `Keeps the login for ${root}${where}, encrypted in the vault.`, (account ?? web.data).remember.includes(root), (on) => setRemember(root, on, id));
 }
 
 function clearAll() {
   quietly(invoke("web_clear"));
+}
+
+// ---------- Accounts ----------
+
+// Bright enough on dark, and none close to the purple of Tor tabs
+const COLORS = ["#6cb2ff", "#5fd38d", "#ff9d5c", "#ff8fb3", "#4fd6d2", "#e8dc5b"];
+const MAIN = { id: 0, name: "Main", color: "#ecbb55" };
+const accountOf = (id) => web.data.accounts.find((a) => a.id === id);
+const keepsLogins = () => web.data.remember.length || web.data.accounts.some((a) => a.all || a.remember.length);
+
+function saveAccounts() {
+  save();
+  return quietly(invoke("web_settings", { settings: settings() }));
+}
+
+function badge(account) {
+  const circle = part("span", [...account.name][0].toUpperCase(), "badge");
+  circle.style.setProperty("--account", account.color);
+  return circle;
+}
+
+function setAccount(tab, id) {
+  tab.account = web.account = id;
+}
+
+/** The button shows whose tab this is. */
+function drawAccount() {
+  const tab = current();
+  const account = accountOf(tab.account) ?? MAIN;
+  const button = $("account-button");
+  const words = tab.tor ? "Accounts. Tor tabs have none." : `Account: ${account.name}`;
+  const look = tab.tor ? "tor" : account.name + account.color;
+  if (button.dataset.look === look) return;
+  button.dataset.look = look;
+  button.title = `${words} (Ctrl+Shift+M)`;
+  button.setAttribute("aria-label", button.title);
+  button.replaceChildren(tab.tor || !account.id ? icon("person") : badge(account));
+}
+
+/** An empty tab changes hands. A page stays with its account, so that gets a new tab. */
+function useAccount(id) {
+  const tab = current();
+  closePanels();
+  if (!tab || tab.live || tab.tor) return newTab("", { account: id });
+  setAccount(tab, id);
+  select(tab);
+}
+
+$("account-button").onclick = () => toggle("accounts", showAccounts);
+function showAccounts() {
+  const tab = current();
+  const page = tab && !tab.tor && /^https?:/.test(tab.url) ? tab.url : null;
+  const rows = [MAIN, ...web.data.accounts].map((account) => {
+    const mine = tab && !tab.tor && (tab.account ?? 0) === account.id;
+    const line = part("div", "", "account");
+    const use = part("button", "", "item");
+    if (mine) use.setAttribute("aria-current", "true");
+    use.title = `New tab as ${account.name}`;
+    use.append(badge(account), part("span", account.name), part("span", mine ? "This tab" : "", "hint"));
+    use.onclick = () => useAccount(account.id);
+    line.append(use);
+    if (page && !mine) {
+      const here = button("This page", `Open this page as ${account.name}`, () => { closePanels(); newTab(page, { account: account.id }); });
+      line.append(here);
+    }
+    if (account.id) {
+      const edit = part("button", "", "tool");
+      edit.append(icon("pencil"));
+      edit.title = `Change ${account.name}`;
+      edit.setAttribute("aria-label", edit.title);
+      edit.onclick = () => editAccount(account);
+      line.append(edit);
+    }
+    return line;
+  });
+  const add = part("button", "", "item");
+  add.id = "add-account";
+  add.append(icon("plus"), part("span", "Add account"));
+  add.onclick = () => editAccount(null);
+  openPanel("accounts", $("account-button"), part("h2", "Accounts"),
+    part("p", "Each account has its own logins, so one site can be open as two people."), ...rows, document.createElement("hr"), add);
+}
+
+function editAccount(known) {
+  const form = document.createElement("form");
+  form.style.margin = "0";
+  form.style.gap = "0";
+  const label = part("label", "Name", "stack");
+  const name = document.createElement("input");
+  Object.assign(name, { value: known?.name ?? "", placeholder: "Work", required: true, maxLength: 24, spellcheck: false });
+  label.append(name);
+  let all = known?.all ?? true;
+  const keep = toggleField("Stay logged in", "Keeps every login of this account, encrypted in the vault. Off: only for sites you choose with the shield.", all, (on) => { all = on; });
+  const problem = part("p", "");
+  problem.setAttribute("role", "alert");
+  problem.style.color = "var(--red)";
+  const buttons = part("div", "", "row");
+  if (known) {
+    const remove = part("button", "Remove");
+    remove.type = "button";
+    remove.onclick = () => {
+      if (remove.dataset.sure) return removeAccount(known);
+      remove.dataset.sure = "yes";
+      remove.textContent = "Really remove";
+      problem.textContent = `This closes the tabs of ${known.name} and deletes its logins for good.`;
+      place();
+    };
+    buttons.append(remove);
+  }
+  buttons.append(part("button", known ? "Save" : "Add and open", "main"));
+  form.append(label, keep, problem, buttons);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const text = name.value.trim();
+    const taken = [MAIN, ...web.data.accounts].some((a) => a !== known && a.name.toLowerCase() === text.toLowerCase());
+    if (!text || taken) {
+      problem.textContent = text ? "This name is already taken." : "Give it a name.";
+      return place();
+    }
+    if (known) {
+      Object.assign(known, { name: text, all });
+      saveAccounts();
+      drawTabs();
+      drawBar();
+      return showAccounts();
+    }
+    // Numbers are never used twice, so a new account cannot find old logins
+    const id = web.data.nextAccount++;
+    const used = web.data.accounts.map((a) => a.color);
+    const color = COLORS.find((c) => !used.includes(c)) ?? COLORS[id % COLORS.length];
+    web.data.accounts.push({ id, name: text, color, all, remember: [] });
+    const mine = web;
+    await saveAccounts();
+    if (web === mine) useAccount(id);
+  };
+  openPanel("accounts", $("account-button"), part("h2", known ? "Change account" : "Add account"), form);
+  name.focus();
+}
+
+function removeAccount(account) {
+  const { id, name } = account;
+  web.data.accounts = web.data.accounts.filter((a) => a !== account);
+  for (const site of web.data.sites) if (site.account === id) delete site.account;
+  web.closed = web.closed.filter((t) => t.account !== id);
+  web.account = 0;
+  const gone = web.tabs.filter((t) => !t.tor && t.account === id);
+  // The one on screen goes last, so that no other tab of this account opens up
+  for (const tab of gone.sort((a, b) => (a === current()) - (b === current()))) closeTab(tab);
+  web.closed = web.closed.filter((t) => t.account !== id);
+  closePanels();
+  saveAccounts();
+  drawTabs();
+  drawBar();
+  drawSites();
+  toast(`${name} and its logins are removed`);
 }
 
 // ---------- Saving pages ----------
@@ -854,7 +1049,7 @@ function star() {
   let known = siteFor(tab);
   const isNew = !known;
   if (isNew) {
-    known = { name: tab.title || hostOf(tab.url), url: tab.url, icon: tab.icon, ...(tab.tor && { tor: true }) };
+    known = { name: tab.title || hostOf(tab.url), url: tab.url, icon: tab.icon, ...(tab.tor ? { tor: true } : tab.account && { account: tab.account }) };
     web.data.sites.push(known);
     save();
     drawBar();
@@ -925,16 +1120,19 @@ function drawSites() {
     const face = part("span", s.icon ? "" : (s.name || hostOf(s.url)).slice(0, 1).toUpperCase(), "face");
     if (s.icon) face.append(picture16(s.icon));
     button.append(face, part("b", s.name));
-    button.title = pretty(s.url) + (s.tor ? "\nOpens in a Tor tab" : "");
+    const account = accountOf(s.account);
+    if (account) face.append(badge(account));
+    button.title = pretty(s.url) + (s.tor ? "\nOpens in a Tor tab" : account ? `\nOpens as ${account.name}` : "");
     button.onclick = (event) => {
       const tab = current();
       const tor = tab.tor || s.tor;
-      if (event.ctrlKey) return newTab(s.url, { behind: true, tor });
+      if (event.ctrlKey) return newTab(s.url, { behind: true, tor, account: s.account });
       // Saved from a Tor tab, so it never opens over the normal connection
       tab.tor = tor;
+      if (account && !tor) setAccount(tab, account.id);
       open(tab, s.url);
     };
-    button.onauxclick = (event) => { if (event.button === 1) newTab(s.url, { behind: true, tor: current()?.tor || s.tor }); };
+    button.onauxclick = (event) => { if (event.button === 1) newTab(s.url, { behind: true, tor: current()?.tor || s.tor, account: s.account }); };
     const edit = part("button", "", "tool edit");
     edit.append(icon("pencil"));
     edit.setAttribute("aria-label", `Change ${s.name}`);
@@ -952,7 +1150,7 @@ function drawSites() {
   $("home-heading").textContent = current()?.tor ? "New Tor tab" : HEADING;
   $("home-note").textContent = current()?.tor ? TOR_NOTE : web.blocked
     ? `${web.blocked.toLocaleString()} ads and trackers blocked since you unlocked. Everything here is forgotten when the vault locks, except your daily sites and the logins you chose to keep.`
-    : "Tabs, history and logins are forgotten when the vault locks. To stay logged in on a site, click the shield there. That and your daily sites are kept encrypted in the vault.";
+    : "Tabs, history and logins are forgotten when the vault locks. To stay logged in on a site, click the shield there, or use an account that stays logged in. Logins and your daily sites are kept encrypted in the vault.";
 }
 
 // ---------- Tor ----------
@@ -994,7 +1192,7 @@ function heardTor({ state, percent, why }) {
       else {
         t.live = false;
         t.url = "";
-        closeTab(t);
+        closeTab(t, false, false);
       }
     }
     if (state === "failed") {
@@ -1158,13 +1356,13 @@ function hear(message) {
     case "tab": if (tab) heardTab(tab, message); break;
     case "opened": {
       const at = web.tabs.findIndex((t) => t.id === message.opener) + 1;
-      const opened = addTab({ id: message.id, going: message.url, opener: message.opener, live: true, loading: true, tor: message.tor }, at || undefined);
+      const opened = addTab({ id: message.id, going: message.url, opener: message.opener, live: true, loading: true, tor: message.tor, account: message.account }, at || undefined);
       if (message.behind) drawTabs();
       else select(opened);
       break;
     }
     case "closed": if (tab) closeTab(tab, true); break;
-    case "popup": toast(`Pop-up blocked${hostOf(message.url) ? ` from ${hostOf(message.url)}` : ""}`, /^https?:/.test(message.url) ? { action: "Open it", run: () => newTab(message.url, { tor: tab?.tor }) } : {}); break;
+    case "popup": toast(`Pop-up blocked${hostOf(message.url) ? ` from ${hostOf(message.url)}` : ""}`, /^https?:/.test(message.url) ? { action: "Open it", run: () => newTab(message.url, { tor: tab?.tor, account: tab?.account }) } : {}); break;
     case "onion": toast("This link leads to an onion site, which only opens through Tor.", { action: "Open in Tor tab", run: () => newTab(message.url) }); break;
     case "tor": heardTor(message); break;
     case "focus": closePanels(); $("url").blur(); break;
@@ -1194,7 +1392,7 @@ function hear(message) {
       web.saving = null;
       drawTabs();
       goFiles();
-      toast(web.data.remember.length ? "All tabs are closed and forgotten, except the logins you chose to keep." : "All tabs are closed and everything about them is forgotten.");
+      toast(keepsLogins() ? "All tabs are closed and forgotten, except the logins you chose to keep." : "All tabs are closed and everything about them is forgotten.");
       break;
   }
 }
@@ -1252,7 +1450,7 @@ function act(name) {
   ({
     new: () => newTab(), tor: () => newTab("", { tor: true }), reopen, close: () => tab && closeTab(tab), next: () => step(1), previous: () => step(-1),
     address: () => (tab ? focusAddressFrom() : newTab()), star: () => tab && star(), save: () => savePage("page"), picture: () => savePage("picture"),
-    downloads: () => tab && toggle("downloads", showDownloads), clear: clearAll, fullscreen: () => invoke("web_fullscreen"),
+    downloads: () => tab && toggle("downloads", showDownloads), accounts: () => tab && toggle("accounts", showAccounts), clear: clearAll, fullscreen: () => invoke("web_fullscreen"),
     reload: () => tab?.live && $("web-reload").click(), back: () => tab?.back && $("web-back").click(), forward: () => tab?.forward && $("web-forward").click(),
   })[name]?.();
 }
@@ -1275,7 +1473,7 @@ document.addEventListener("keydown", (event) => {
   const ctrl = event.ctrlKey && !event.altKey;
   let name = null;
   if (ctrl && !event.shiftKey) name = { t: "new", n: "new", w: "close", f4: "close", tab: "next", pagedown: "next", pageup: "previous", l: "address", e: "address", k: "address", d: "star", s: "save", j: "downloads", r: "reload", f: "none", p: "none", g: "none" }[key] ?? (/^[1-9]$/.test(key) ? `tab${key}` : null);
-  if (ctrl && event.shiftKey) name = { t: "reopen", n: "tor", s: "picture", tab: "previous", delete: "clear", r: "reload" }[key];
+  if (ctrl && event.shiftKey) name = { t: "reopen", n: "tor", m: "accounts", s: "picture", tab: "previous", delete: "clear", r: "reload" }[key];
   if (event.altKey && !event.ctrlKey) name = { d: "address", arrowleft: "back", arrowright: "forward" }[key];
   if (plain) name = { f5: "reload", f6: "address", f11: "fullscreen", f3: "none", f7: "none" }[key];
   if (!name) return;

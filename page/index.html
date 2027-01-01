@@ -9,13 +9,26 @@
 <script src="web.js" defer></script>
 </head>
 <body>
+<aside id="side" aria-label="Hidden Room" hidden>
+  <div class="brand"><img src="logo.svg" alt=""><b>Hidden Room</b></div>
+  <nav>
+    <button id="files-tab" class="nav" title="Files"><span>Files</span></button>
+    <button id="browser-tab" class="nav" title="Browser"><span>Browser</span><small id="tab-count"></small></button>
+    <h2>Protection</h2>
+    <button id="open-knock" class="nav" title="Secret knock"><span>Secret knock</span></button>
+    <button id="open-safety" class="nav" title="Backup and lock"><span>Backup and lock</span></button>
+  </nav>
+  <div class="foot">
+    <button id="shell-hide" class="nav" hidden><span>Hide</span><small id="hide-hint"></small></button>
+    <button id="lock" class="nav" title="Lock the vault"><span>Lock</span></button>
+    <button id="side-quit" class="nav" title="Quit completely. The knock works again once the app is started."><span>Quit</span></button>
+  </div>
+</aside>
 <div id="shell" hidden>
   <div id="strip">
-    <button id="files-tab" class="tab" title="Files"><span class="tab-title">Files</span></button>
     <div id="tabs" role="tablist" aria-label="Tabs"></div>
     <button id="new-tab" class="tool" title="New tab (Ctrl+T)"></button>
     <button id="new-tor-tab" class="tool" title="New Tor tab (Ctrl+Shift+N)"></button>
-    <button id="shell-hide" class="tool" hidden></button>
   </div>
   <div id="bar">
     <button id="web-back" class="tool" title="Back (Alt+←)"></button>
@@ -29,6 +42,7 @@
     <button id="save-button" class="tool" title="Save this page in the vault"></button>
     <button id="shield-button" class="tool" title="Ad and tracker shield"><b id="shield-count"></b></button>
     <button id="downloads-button" class="tool" title="Downloads (Ctrl+J)"></button>
+    <button id="account-button" class="tool" title="Accounts (Ctrl+Shift+M)"></button>
     <button id="menu-button" class="tool" title="Menu"></button>
   </div>
   <div id="loading" hidden></div>
@@ -38,6 +52,7 @@
 <div id="toasts" role="status"></div>
 <main>
   <section id="create" class="door" hidden>
+    <img src="logo.svg" alt="">
     <h1>Make your vault</h1>
     <p>Choose a password. A few random words are strong and easy to remember.</p>
     <form>
@@ -49,6 +64,7 @@
   </section>
 
   <section id="key" class="door" hidden>
+    <img src="logo.svg" alt="">
     <h1>Your recovery key</h1>
     <p>This is the only way back in if you forget your password. Write it on paper, or keep it somewhere away from this PC. It is shown only once.</p>
     <output id="key-text"></output>
@@ -59,6 +75,7 @@
   </section>
 
   <section id="unlock" class="door" hidden>
+    <img src="logo.svg" alt="">
     <h1>Unlock</h1>
     <form>
       <label>Password <input name="password" type="password" required autocomplete="off"></label>
@@ -68,6 +85,7 @@
   </section>
 
   <section id="recover" class="door" hidden>
+    <img src="logo.svg" alt="">
     <h1>Use your recovery key</h1>
     <form>
       <label>Recovery key <input name="recovery" required autocomplete="off" spellcheck="false"></label>
@@ -80,25 +98,34 @@
 
   <section id="room" hidden>
     <header>
-      <nav id="path" aria-label="Folder"></nav>
-      <button id="open-knock">Secret knock</button>
-      <button id="open-safety">Backup and lock</button>
-      <button id="lock">Lock</button>
-    </header>
-    <div class="add">
-      <button id="add" class="main">Add files</button>
+      <div class="title">
+        <nav id="path" aria-label="Folder"></nav>
+        <p id="summary"></p>
+      </div>
       <button id="add-folder">Add folders</button>
-      <label class="check"><input id="remove" type="checkbox"> Delete the originals once the locked copies are checked</label>
+      <button id="add" class="main">Add files</button>
+    </header>
+    <p id="reminder" class="notice" hidden><span></span> <button>Back up</button></p>
+    <p id="damaged" class="notice bad" hidden></p>
+    <label class="check"><input id="remove" type="checkbox"> Delete the originals once the locked copies are checked</label>
+    <div class="card" id="list">
+      <div id="columns">
+        <button data-sort="name">Name</button>
+        <button data-sort="type">Type</button>
+        <button data-sort="size">Size</button>
+        <button data-sort="added">Added</button>
+      </div>
+      <ul id="files"></ul>
+      <div id="empty" hidden>
+        <b>Nothing in here yet</b>
+        <p>Add files or whole folders. They are encrypted, checked, and only open with your password.</p>
+      </div>
     </div>
-    <p id="damaged" class="warning" hidden></p>
-    <p id="reminder" hidden><span></span> <button class="link">Back up</button></p>
-    <p id="empty" hidden>Nothing in here yet. While the app is new, add copies, not your only version of a file.</p>
-    <ul id="files"></ul>
   </section>
 
   <section id="view" hidden>
     <header>
-      <button id="back">Back</button>
+      <button id="back">← Files</button>
       <h1 id="view-name"></h1>
       <button id="previous" aria-label="Previous file">←</button>
       <button id="next" aria-label="Next file">→</button>
@@ -108,39 +135,45 @@
 
   <section id="knock" hidden>
     <header>
-      <button id="knock-back">Back</button>
-      <h1>Secret knock</h1>
+      <div class="title">
+        <h1>Secret knock</h1>
+        <p>Hold <kbd>Ctrl</kbd> and draw your shape over any app to open the room. No clicking needed.</p>
+      </div>
     </header>
-    <p>Hold <kbd>Ctrl</kbd> and move the mouse in a shape. Let go of <kbd>Ctrl</kbd> to finish. No clicking needed. Later, do the same over any app to open the room.</p>
-    <canvas id="pad" aria-label="Practice pad for drawing the shape"></canvas>
-    <p id="pad-step"></p>
-    <label>Hide key <select id="hide-key"></select></label>
-    <p id="knock-state"></p>
-    <label id="startup-line"><input type="checkbox" id="startup"> Start hidden with Windows, so the knock works after you sign in</label>
-    <p id="startup-note"></p>
-    <button id="remove-knock">Remove the knock</button>
-    <p>Letters like M, Z or S and stars work well. Circles and triangles are easy to mix up. If you ever forget the shape, start the app again and it opens at the password.</p>
+    <div class="card padded">
+      <h2>Your shape</h2>
+      <p id="pad-step"></p>
+      <canvas id="pad" aria-label="Practice pad for drawing the shape"></canvas>
+      <p>Hold <kbd>Ctrl</kbd>, move the mouse, and let go of <kbd>Ctrl</kbd> to finish. Letters like M, Z or S and stars work well. Circles and triangles are easy to mix up. If you ever forget the shape, start the app again and it opens at the password.</p>
+    </div>
+    <div class="card">
+      <label class="setting"><span>Ready after the PC starts<small id="startup-note"></small></span><input type="checkbox" class="switch" role="switch" id="startup"></label>
+      <label class="setting"><span>Hide key<small id="knock-state"></small></span><select id="hide-key"></select></label>
+      <div class="setting" id="remove-line"><span>Remove the knock<small>The app then opens like any other, and no longer starts with Windows.</small></span><button id="remove-knock">Remove</button></div>
+    </div>
   </section>
 
   <section id="guard" hidden>
     <header>
-      <button id="safety-back">Back</button>
-      <h1>Backup and lock</h1>
+      <div class="title">
+        <h1>Backup and lock</h1>
+        <p>Keeps your files safe when a drive breaks or you walk away.</p>
+      </div>
     </header>
-    <h2>Backup</h2>
-    <p id="backup-state"></p>
-    <div class="add">
-      <button id="back-up" class="main"></button>
-      <button id="back-up-to">Choose another place</button>
-      <button id="find-lost">Bring back lost files</button>
+    <div class="card padded">
+      <h2>Backup</h2>
+      <p id="backup-state"></p>
+      <div class="add">
+        <button id="back-up" class="main"></button>
+        <button id="back-up-to">Choose another place</button>
+        <button id="find-lost">Bring back lost files</button>
+      </div>
+      <p>A backup is a copy of the whole vault, still encrypted. Keep it on a USB stick, another drive or in a cloud folder such as OneDrive. It opens with the password and recovery key the vault had at that time, so back up again after changing either. Files you take out stay in the backup.</p>
     </div>
-    <p>A backup is a copy of the whole vault, still encrypted. Keep it on a USB stick, another drive or in a cloud folder such as OneDrive. It opens with the password and recovery key the vault had at that time, so back up again after changing either. Files you take out stay in the backup.</p>
-    <h2>Automatic lock</h2>
-    <label>Lock when nobody uses the PC for <select id="away"></select></label>
-    <p>It waits for a video, a download or a backup to finish. When you lock Windows or the PC goes to sleep, the vault locks right away. With a secret knock set, the room hides too.</p>
-    <h2>Recovery key</h2>
-    <p>Lost the paper, or someone saw it? Make a new one.</p>
-    <button id="new-key">New recovery key</button>
+    <div class="card">
+      <label class="setting"><span>Lock when nobody uses the PC<small>Waits for a video, a download or a backup to finish. When you lock Windows or the PC goes to sleep, the vault locks right away. With a secret knock set, the room hides too.</small></span><select id="away"></select></label>
+      <div class="setting"><span>Recovery key<small>Lost the paper, or someone saw it? Make a new one.</small></span><button id="new-key">New recovery key</button></div>
+    </div>
   </section>
 
   <section id="home" hidden>
