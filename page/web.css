@@ -154,7 +154,7 @@ progress { width: 100%; height: 4px; accent-color: var(--gold); }
 /* Tor tabs are purple everywhere, so nobody mixes them up */
 :root { --tor: #c39bff; }
 .tab.tor { box-shadow: inset 0 2px var(--tor); }
-.tab.tor .icon, .tab.tor .spinner, #new-tor-tab:hover, .tor #safety:not(.bad) { color: var(--tor); }
+.tab.tor .icon, .tab.tor .spinner, .tor #safety:not(.bad) { color: var(--tor); }
 .tab.tor .spinner { border-top-color: var(--tor); }
 #shell.tor #bar { background: #2a2140; }
 #shell.tor .tab.tor[aria-selected=true] { background: #2a2140; }

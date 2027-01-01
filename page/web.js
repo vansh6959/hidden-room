@@ -65,7 +65,7 @@ function tool(id, name) {
   $(id).prepend(icon(name));
 }
 for (const [id, name] of Object.entries({
-  "files-tab": "files", "browser-tab": "globe", "open-knock": "knock", "open-safety": "safe", lock: "lock", "side-quit": "power", "new-tab": "plus", "new-tor-tab": "onion", "shell-hide": "hide", "web-back": "back", "web-forward": "forward",
+  "files-tab": "files", "browser-tab": "globe", "open-knock": "knock", "open-safety": "safe", lock: "lock", "side-quit": "power", "new-tab": "plus", "shell-hide": "hide", "web-back": "back", "web-forward": "forward",
   "web-reload": "reload", star: "star", "save-button": "save", "shield-button": "shield", "downloads-button": "download", "menu-button": "menu", "account-button": "person",
 })) tool(id, name);
 for (const element of document.querySelectorAll("#shell button[title], #side button[title]")) element.setAttribute("aria-label", element.title);
@@ -572,7 +572,6 @@ $("files-tab").onclick = goFiles;
 $("browser-tab").onclick = goBrowser;
 $("side-quit").onclick = () => $("quit").click();
 $("new-tab").onclick = () => newTab();
-$("new-tor-tab").onclick = () => newTab("", { tor: true });
 $("shell-hide").onclick = () => $("hide").click();
 $("web-back").onclick = () => quietly(invoke("web_go", { id: web.active, to: "back" }));
 $("web-forward").onclick = () => quietly(invoke("web_go", { id: web.active, to: "forward" }));
