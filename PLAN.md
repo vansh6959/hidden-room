@@ -119,7 +119,7 @@ Status, 30 December 2026: entrance and tech confirmed, all four steps (vault, en
 
 ### Licences, before ever sharing the app
 - The uBlock Origin lists and scripts are GPLv3, EasyList and EasyPrivacy are GPLv3 or CC BY-SA 3.0, the engine is MPL 2.0. Tor's licences are next to `tor.exe`; this build of Tor is GPLv3. DivinePulse's download engine is MIT, its notice is installed with the app.
-- For personal use nothing is needed. Giving the app to others would mean following the GPL, most likely by sharing our source code too.
+- Our own code is GPL-3.0-only, and the source is public. Anyone who gives the app to others must offer its source too, including that of `tor.exe`. See `THIRD-PARTY.md`.
 
 ### Installing
 - `npm run build` makes an installer. The latest one is in `installer/`. It is not signed, so Windows may warn about it.
