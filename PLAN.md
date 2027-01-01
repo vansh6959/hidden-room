@@ -100,7 +100,7 @@ Status, 30 December 2026: entrance and tech confirmed, all four steps (vault, en
 - A PDF uses the site's print layout, so it can look different. A cookie pop-up that blocks scrolling also blocks the picture.
 
 ### How Tor tabs work
-- `tor.rs` runs the official Tor program (`src-tauri/tor/tor.exe`, version 0.4.9.18 from the Tor Expert Bundle 16.0.4). The bundle's signature was checked against the Tor Browser Developers key EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290, and the file's SHA-256 is a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9.
+- `tor.rs` runs the official Tor program (`src-tauri/tor/tor.exe`, version 0.4.9.18 from the Tor Expert Bundle 16.0.4). The bundle's signature was checked against the Tor Browser Developers key EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290, and the bundle's SHA-256 is a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9. The SHA-256 of `tor.exe` itself is 67a4e82af0ff88e04d0cda06d185ce9f140001f182d485295f6e0442925abf43.
 - Tor tabs run in a second browser with its own folder, whose only way out is Tor. Names are looked up inside Tor too. If Tor stops, the tabs load nothing.
 - Pop-ups, new windows, reopened tabs and sites saved from a Tor tab stay in Tor. Links to other apps are refused, because those would use the normal connection.
 - An .onion address typed in a normal tab opens a Tor tab. A normal page linking to one only gets an offer.
