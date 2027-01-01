@@ -1,0 +1,57 @@
+[package]
+name = "hidden-room"
+version = "0.6.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+age = "0.13.0"
+sha2 = "0.11.3"
+getrandom = "0.4.4"
+same-file = "1.0.6"
+tauri-plugin-global-shortcut = "2.4.1"
+adblock = { version = "0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+webview2-com = "0.39.1"
+ureq = { version = "3.6.1", default-features = false, features = ["native-tls", "gzip"] }
+url = "2.5.9"
+addr = "0.15.6"
+base64 = "0.23.1"
+idm-net = { path = "vendor/divinepulse/idm-net" }
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+
+# Same version as Tauri uses, so nothing is built twice
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# Encryption is slow enough to notice without this, even in test builds
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

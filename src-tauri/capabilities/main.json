@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The page may only use our own commands in main.rs. It gets no other access to files or the system.",
+  "windows": ["main"],
+  "permissions": []
+}

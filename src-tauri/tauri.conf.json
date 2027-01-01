@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Hidden Room",
+  "version": "0.6.0",
+  "identifier": "com.hiddenroom.desktop",
+  "build": {
+    "frontendDist": "../page"
+  },
+  "app": {
+    "windows": [
+      {
+        "create": false,
+        "title": "Hidden Room",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 420,
+        "minHeight": 480,
+        "theme": "Dark",
+        "incognito": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion",
+        "backgroundColor": "#14131a"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: http://vault.localhost; media-src http://vault.localhost; frame-src http://vault.localhost"
+    },
+    "withGlobalTauri": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": { "tor/*": "tor/", "vendor/divinepulse/LICENSE": "licence-divinepulse.txt" },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+  }
+}
